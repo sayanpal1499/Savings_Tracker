@@ -1,3 +1,5 @@
+import 'savings_withdrawal.dart';
+
 /// Aggregated savings metrics for a single calendar month.
 class MonthlySummary {
   const MonthlySummary({
@@ -30,22 +32,28 @@ class SavingsStats {
   const SavingsStats({
     required this.totalGoal,
     required this.totalSaved,
+    required this.grossSaved,
+    required this.totalWithdrawn,
     required this.daysCompleted,
     required this.totalDays,
     required this.currentStreak,
     required this.longestStreak,
     required this.monthlySummaries,
     required this.cumulativeByDay,
+    required this.withdrawals,
   });
 
   final double totalGoal;
   final double totalSaved;
+  final double grossSaved;
+  final double totalWithdrawn;
   final int daysCompleted;
   final int totalDays;
   final int currentStreak;
   final int longestStreak;
   final List<MonthlySummary> monthlySummaries;
   final Map<int, double> cumulativeByDay;
+  final List<SavingsWithdrawal> withdrawals;
 
   double get remaining => (totalGoal - totalSaved).clamp(0, double.infinity);
 

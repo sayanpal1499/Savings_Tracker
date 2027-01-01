@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../../domain/models/challenge_config.dart';
 import '../../domain/models/savings_day.dart';
 import '../../domain/models/savings_summary.dart';
+import '../../domain/models/savings_withdrawal.dart';
 import '../services/local_storage_service.dart';
 
 /// Single source of truth for the 365-day savings challenge state.
@@ -14,11 +15,13 @@ class SavingsRepository {
 
   ChallengeConfig _config = ChallengeConfig.default2027();
   List<SavingsDay> _days = [];
+  List<SavingsWithdrawal> _withdrawals = [];
 
   ChallengeConfig get config => _config;
   List<SavingsDay> get days => List.unmodifiable(_days);
+  List<SavingsWithdrawal> get withdrawals => List.unmodifiable(_withdrawals);
 
-  /// Loads persisted days & config, or initializes a fresh 365-day schedule.
+  /// Loads persisted days, config, and withdrawals, or initializes a fresh 365-day schedule.
   Future<void> load() async {
     final savedConfig = await _storage.loadConfig();
     if (savedConfig != null) {
@@ -32,6 +35,8 @@ class SavingsRepository {
       _days = _generateDays(_config);
       await _storage.saveDays(_days);
     }
+
+    _withdrawals = await _storage.loadWithdrawals();
   }
 
   List<SavingsDay> _generateDays(ChallengeConfig config) {
@@ -161,16 +166,42 @@ class SavingsRepository {
     await _storage.saveDays(_days);
   }
 
-  /// Resets all 365 days back to unsaved (₹0).
+  /// Withdraws [amount] from available savings with a [reason] and [category].
+  /// Returns false if [amount] <= 0 or exceeds available net savings.
+  Future<bool> withdrawFromSavings({
+    required double amount,
+    required String reason,
+    String category = 'Other',
+    DateTime? date,
+  }) async {
+    if (amount <= 0) return false;
+    final currentStats = computeStats(referenceDate: date);
+    if (amount > currentStats.totalSaved) return false;
+
+    final withdrawal = SavingsWithdrawal(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      amount: amount,
+      reason: reason.trim(),
+      category: category,
+      date: date ?? DateTime.now(),
+    );
+    _withdrawals = [withdrawal, ..._withdrawals];
+    await _storage.saveWithdrawals(_withdrawals);
+    return true;
+  }
+
+  /// Resets all 365 days and withdrawals back to ₹0.
   Future<void> resetAll() async {
     _days = _generateDays(_config);
+    _withdrawals = [];
     await _storage.saveDays(_days);
+    await _storage.saveWithdrawals(_withdrawals);
   }
 
   /// Computes dashboard totals, streaks, cumulative series, and monthly summaries.
   SavingsStats computeStats({DateTime? referenceDate}) {
     var totalGoal = 0.0;
-    var totalSaved = 0.0;
+    var grossSaved = 0.0;
     var daysCompleted = 0;
     var runningCumulative = 0.0;
     final cumulativeByDay = <int, double>{};
@@ -185,7 +216,7 @@ class SavingsRepository {
     for (final day in _days) {
       totalGoal += day.targetAmount;
       final effectiveSaved = day.isSaved ? day.savedAmount : 0.0;
-      totalSaved += effectiveSaved;
+      grossSaved += effectiveSaved;
       if (day.isSaved) {
         daysCompleted++;
         activeRun++;
@@ -200,6 +231,12 @@ class SavingsRepository {
           '${day.date.year}-${day.date.month.toString().padLeft(2, '0')}';
       monthBuckets.putIfAbsent(key, () => []).add(day);
     }
+
+    final totalWithdrawn = _withdrawals.fold<double>(
+      0.0,
+      (sum, w) => sum + w.amount,
+    );
+    final netSaved = (grossSaved - totalWithdrawn).clamp(0.0, double.infinity);
 
     // Current streak: count backwards from today (or latest saved day if today isn't saved yet).
     final todayDay = getDayForDate(referenceDate ?? DateTime.now());
@@ -238,13 +275,16 @@ class SavingsRepository {
 
     return SavingsStats(
       totalGoal: totalGoal,
-      totalSaved: totalSaved,
+      totalSaved: netSaved,
+      grossSaved: grossSaved,
+      totalWithdrawn: totalWithdrawn,
       daysCompleted: daysCompleted,
       totalDays: _days.length,
       currentStreak: currentStreak,
       longestStreak: longestStreak,
       monthlySummaries: monthlySummaries,
       cumulativeByDay: cumulativeByDay,
+      withdrawals: List.unmodifiable(_withdrawals),
     );
   }
 }

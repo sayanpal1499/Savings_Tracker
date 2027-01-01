@@ -8,6 +8,8 @@ import '../../savings/view_models/savings_view_model.dart';
 import '../widgets/monthly_breakdown_card.dart';
 import '../widgets/savings_heatmap_card.dart';
 import '../widgets/today_savings_panel.dart';
+import '../widgets/withdrawal_sheet.dart';
+import '../widgets/withdrawals_history_card.dart';
 
 /// Main overview screen featuring total savings, Today's interactive panel,
 /// the daily track heatmap, and monthly breakdown.
@@ -20,6 +22,16 @@ class DashboardScreen extends StatelessWidget {
 
   final SavingsViewModel viewModel;
   final VoidCallback onNavigateToGrid;
+
+  void _openWithdrawalSheet(BuildContext context) {
+    final stats = viewModel.stats;
+    showWithdrawalSheet(
+      context: context,
+      availableBalance: stats.totalSaved,
+      totalGoal: stats.totalGoal,
+      onConfirm: viewModel.withdrawFromSavings,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -38,6 +50,8 @@ class DashboardScreen extends StatelessWidget {
             totalDays: stats.totalDays,
             progressRate: stats.progressRate,
             currentStreak: stats.currentStreak,
+            totalWithdrawn: stats.totalWithdrawn,
+            onWithdrawTap: () => _openWithdrawalSheet(context),
           ),
         ),
         const SizedBox(height: 16),
@@ -80,6 +94,15 @@ class DashboardScreen extends StatelessWidget {
         const SizedBox(height: 16),
         StaggeredEntrance(
           index: 3,
+          child: WithdrawalsHistoryCard(
+            withdrawals: stats.withdrawals,
+            totalWithdrawn: stats.totalWithdrawn,
+            onWithdrawTap: () => _openWithdrawalSheet(context),
+          ),
+        ),
+        const SizedBox(height: 16),
+        StaggeredEntrance(
+          index: 4,
           child: MonthlyBreakdownCard(summaries: stats.monthlySummaries),
         ),
       ],
@@ -96,6 +119,8 @@ class _HeroSummaryCard extends StatelessWidget {
     required this.totalDays,
     required this.progressRate,
     required this.currentStreak,
+    required this.totalWithdrawn,
+    required this.onWithdrawTap,
   });
 
   final double totalSaved;
@@ -105,6 +130,8 @@ class _HeroSummaryCard extends StatelessWidget {
   final int totalDays;
   final double progressRate;
   final int currentStreak;
+  final double totalWithdrawn;
+  final VoidCallback onWithdrawTap;
 
   @override
   Widget build(BuildContext context) {
@@ -229,6 +256,35 @@ class _HeroSummaryCard extends StatelessWidget {
                 value: '$daysCompleted / $totalDays',
               ),
             ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              key: const Key('hero_withdraw_btn'),
+              onPressed: onWithdrawTap,
+              icon: const Icon(
+                Icons.account_balance_wallet_outlined,
+                size: 18,
+                color: Colors.white,
+              ),
+              label: Text(
+                totalWithdrawn > 0
+                    ? 'Withdraw from Savings (${AppFormatters.currency(totalWithdrawn)} used)'
+                    : 'Withdraw / Use Savings',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(color: Colors.white.withValues(alpha: 0.28)),
+                padding: const EdgeInsets.symmetric(vertical: 11),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
           ),
         ],
       ),

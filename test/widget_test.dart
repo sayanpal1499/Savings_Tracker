@@ -4,12 +4,14 @@ import 'package:savings_tracker/data/repositories/savings_repository.dart';
 import 'package:savings_tracker/data/services/local_storage_service.dart';
 import 'package:savings_tracker/domain/models/challenge_config.dart';
 import 'package:savings_tracker/domain/models/savings_day.dart';
+import 'package:savings_tracker/domain/models/savings_withdrawal.dart';
 import 'package:savings_tracker/main.dart';
 import 'package:savings_tracker/ui/features/savings/view_models/savings_view_model.dart';
 
 class _InMemoryStorage implements SavingsStorage {
   List<SavingsDay>? _days;
   ChallengeConfig? _config;
+  List<SavingsWithdrawal> _withdrawals = [];
 
   @override
   Future<ChallengeConfig?> loadConfig() async => _config;
@@ -25,6 +27,15 @@ class _InMemoryStorage implements SavingsStorage {
   @override
   Future<void> saveDays(List<SavingsDay> days) async {
     _days = List.of(days);
+  }
+
+  @override
+  Future<List<SavingsWithdrawal>> loadWithdrawals() async =>
+      List.of(_withdrawals);
+
+  @override
+  Future<void> saveWithdrawals(List<SavingsWithdrawal> withdrawals) async {
+    _withdrawals = List.of(withdrawals);
   }
 }
 
@@ -145,5 +156,80 @@ void main() {
     );
     expect(find.text('Close'), findsOneWidget);
     expect(find.text('Save Changes'), findsNothing);
+  });
+
+  test('Withdrawing from savings updates net balance and records reason', () async {
+    final repo = SavingsRepository(storage: _InMemoryStorage());
+    await repo.load();
+
+    final today = DateTime(2027, 1, 1);
+    await repo.logSavings(dayNumber: 1, amount: 500, referenceDate: today);
+
+    // Cannot withdraw more than available
+    expect(
+      await repo.withdrawFromSavings(
+        amount: 600,
+        reason: 'Too much',
+        date: today,
+      ),
+      isFalse,
+    );
+
+    // Valid withdrawal
+    expect(
+      await repo.withdrawFromSavings(
+        amount: 200,
+        reason: 'Medical emergency',
+        category: 'Medical',
+        date: today,
+      ),
+      isTrue,
+    );
+
+    final stats = repo.computeStats(referenceDate: today);
+    expect(stats.grossSaved, 500);
+    expect(stats.totalWithdrawn, 200);
+    expect(stats.totalSaved, 300);
+    expect(stats.withdrawals.length, 1);
+    expect(stats.withdrawals.first.reason, 'Medical emergency');
+    expect(stats.withdrawals.first.category, 'Medical');
+  });
+
+  testWidgets('Withdrawal window shows live impact and updates net savings', (
+    WidgetTester tester,
+  ) async {
+    final repo = SavingsRepository(storage: _InMemoryStorage());
+    final vm = SavingsViewModel(
+      repository: repo,
+      nowProvider: () => DateTime(2027, 1, 1),
+    );
+    await vm.initialize();
+    await vm.logTodaySavings(500);
+
+    await tester.pumpWidget(SavingsTrackerApp(viewModel: vm));
+    await tester.pumpAndSettle();
+
+    // Open Withdrawal window from Hero card
+    await tester.tap(find.byKey(const Key('hero_withdraw_btn')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Withdraw from Savings'), findsOneWidget);
+    expect(find.text('IMPACT PREVIEW'), findsOneWidget);
+
+    await tester.enterText(find.byKey(const Key('withdraw_amount_field')), '200');
+    await tester.enterText(
+      find.byKey(const Key('withdraw_reason_field')),
+      'Pharmacy bill',
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('₹500 → ₹300'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('confirm_withdraw_btn')));
+    await tester.tap(find.byKey(const Key('confirm_withdraw_btn')));
+    await tester.pumpAndSettle();
+
+    expect(vm.stats.totalSaved, 300);
+    expect(vm.stats.totalWithdrawn, 200);
   });
 }

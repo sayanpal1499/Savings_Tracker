@@ -4,6 +4,7 @@ import '../../../../data/repositories/savings_repository.dart';
 import '../../../../domain/models/challenge_config.dart';
 import '../../../../domain/models/savings_day.dart';
 import '../../../../domain/models/savings_summary.dart';
+import '../../../../domain/models/savings_withdrawal.dart';
 
 /// ViewModel managing the 365-day savings challenge state across all tabs.
 class SavingsViewModel extends ChangeNotifier {
@@ -26,6 +27,7 @@ class SavingsViewModel extends ChangeNotifier {
   SavingsStats get stats => _stats!;
 
   List<SavingsDay> get days => _repository.days;
+  List<SavingsWithdrawal> get withdrawals => _repository.withdrawals;
   ChallengeConfig get config => _repository.config;
 
   DateTime get todayDate => _nowProvider() ?? DateTime.now();
@@ -123,6 +125,24 @@ class SavingsViewModel extends ChangeNotifier {
     await _repository.applyConfig(newConfig, resetProgress: resetProgress);
     _recompute();
     notifyListeners();
+  }
+
+  /// Withdraws [amount] from savings with a [reason] and [category].
+  Future<bool> withdrawFromSavings({
+    required double amount,
+    required String reason,
+    String category = 'Other',
+  }) async {
+    final ok = await _repository.withdrawFromSavings(
+      amount: amount,
+      reason: reason,
+      category: category,
+      date: todayDate,
+    );
+    if (!ok) return false;
+    _recompute();
+    notifyListeners();
+    return true;
   }
 
   /// Resets all 365 days back to ₹0 saved.
