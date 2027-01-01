@@ -86,7 +86,25 @@ class SavingsRepository {
     final nextAmount = accumulate ? current.savedAmount + amount : amount;
     final clampedAmount = nextAmount < 0 ? 0.0 : nextAmount;
 
+    var updatedTarget = current.targetAmount;
+    if (clampedAmount > 0 && clampedAmount != current.targetAmount) {
+      final matchIndex = _days.indexWhere(
+        (d) =>
+            d.dayNumber > dayNumber &&
+            !d.isSaved &&
+            d.targetAmount == clampedAmount,
+      );
+      if (matchIndex != -1) {
+        final matchedDay = _days[matchIndex];
+        _days[matchIndex] = matchedDay.copyWith(
+          targetAmount: current.targetAmount,
+        );
+        updatedTarget = matchedDay.targetAmount;
+      }
+    }
+
     _days[index] = current.copyWith(
+      targetAmount: updatedTarget,
       savedAmount: clampedAmount,
       isSaved: clampedAmount > 0,
       note: note ?? current.note,

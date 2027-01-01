@@ -9,12 +9,11 @@ import '../../domain/models/savings_day.dart';
 abstract class SavingsReminderScheduler {
   Future<void> init();
   Future<void> syncHourlyReminders({
+    required List<SavingsDay> days,
     required SavingsDay todayDay,
-    required SavingsDay? tomorrowDay,
     required bool enabled,
     DateTime? nowOverride,
   });
-  Future<void> sendTestNotification();
 }
 
 /// Schedules hourly local notifications even when the app is closed,
@@ -31,31 +30,40 @@ class NotificationService implements SavingsReminderScheduler {
   static const _channelDescription =
       'Hourly reminders to log your daily savings before midnight';
 
-  static const _todayBaseId = 1000;
-  static const _tomorrowBaseId = 2000;
+  static const _baseId = 1000;
+  static const _maxDaysAhead = 3; // Today + next 2 days
+
+  bool get _isMobilePlatform =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS);
 
   @override
   Future<void> init() async {
-    if (_initialized) return;
-    tz_data.initializeTimeZones();
+    if (_initialized || !_isMobilePlatform) return;
+    try {
+      tz_data.initializeTimeZones();
 
-    const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-    const darwinInit = DarwinInitializationSettings();
-    const initSettings = InitializationSettings(
-      android: androidInit,
-      iOS: darwinInit,
-      macOS: darwinInit,
-    );
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      const darwinInit = DarwinInitializationSettings();
+      const initSettings = InitializationSettings(
+        android: androidInit,
+        iOS: darwinInit,
+      );
 
-    await _plugin.initialize(settings: initSettings);
+      await _plugin.initialize(settings: initSettings);
 
-    final androidPlugin = _plugin
-        .resolvePlatformSpecificImplementation<
-          AndroidFlutterLocalNotificationsPlugin
-        >();
-    await androidPlugin?.requestNotificationsPermission();
+      final androidPlugin = _plugin
+          .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin
+          >();
+      await androidPlugin?.requestNotificationsPermission();
+      await androidPlugin?.requestExactAlarmsPermission();
 
-    _initialized = true;
+      _initialized = true;
+    } catch (_) {
+      // Never block app startup if notification permissions/channels fail.
+    }
   }
 
   NotificationDetails get _details => const NotificationDetails(
@@ -72,83 +80,81 @@ class NotificationService implements SavingsReminderScheduler {
 
   @override
   Future<void> syncHourlyReminders({
+    required List<SavingsDay> days,
     required SavingsDay todayDay,
-    required SavingsDay? tomorrowDay,
     required bool enabled,
     DateTime? nowOverride,
   }) async {
-    if (kIsWeb) return;
+    if (!_isMobilePlatform) return;
     if (!_initialized) {
       await init();
     }
+    if (!_initialized) return;
 
-    // Clear all pending today + tomorrow reminder slots cleanly.
-    for (var hour = 0; hour < 24; hour++) {
-      await _plugin.cancel(id: _todayBaseId + hour);
-      await _plugin.cancel(id: _tomorrowBaseId + hour);
-    }
-
-    if (!enabled) return;
-
-    final now = nowOverride ?? DateTime.now();
-
-    // If today is NOT logged yet, schedule hourly reminders for remaining hours today.
-    if (!todayDay.isSaved) {
-      for (var hour = now.hour + 1; hour <= 23; hour++) {
-        final scheduledLocal = DateTime(now.year, now.month, now.day, hour, 0);
-        if (!scheduledLocal.isAfter(now)) continue;
-
-        final tzTime = tz.TZDateTime.from(scheduledLocal, tz.UTC);
-        await _plugin.zonedSchedule(
-          id: _todayBaseId + hour,
-          title: 'Log Today\'s Savings (Day ${todayDay.dayNumber})',
-          body:
-              'Save ₹${todayDay.targetAmount.toInt()} before midnight — past days lock automatically!',
-          scheduledDate: tzTime,
-          notificationDetails: _details,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        );
+    try {
+      // Clear all pending slots across today + upcoming days.
+      for (var dayOffset = 0; dayOffset < _maxDaysAhead; dayOffset++) {
+        for (var hour = 0; hour < 24; hour++) {
+          await _plugin.cancel(id: _baseId + (dayOffset * 100) + hour);
+        }
       }
-    }
 
-    // Pre-schedule tomorrow's hourly reminders (08:00..23:00) so they fire
-    // even if the user doesn't open the app tomorrow morning.
-    if (tomorrowDay != null && !tomorrowDay.isSaved) {
-      final tomorrow = now.add(const Duration(days: 1));
-      for (var hour = 8; hour <= 23; hour++) {
-        final scheduledLocal = DateTime(
-          tomorrow.year,
-          tomorrow.month,
-          tomorrow.day,
-          hour,
-          0,
-        );
-        final tzTime = tz.TZDateTime.from(scheduledLocal, tz.UTC);
-        await _plugin.zonedSchedule(
-          id: _tomorrowBaseId + hour,
-          title: 'Day ${tomorrowDay.dayNumber} Savings Reminder',
-          body:
-              'Today\'s goal is ₹${tomorrowDay.targetAmount.toInt()}. Tap to log your savings!',
-          scheduledDate: tzTime,
-          notificationDetails: _details,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-        );
+      if (!enabled) return;
+
+      final now = nowOverride ?? DateTime.now();
+
+      for (var dayOffset = 0; dayOffset < _maxDaysAhead; dayOffset++) {
+        final dayIndex = (todayDay.dayNumber - 1) + dayOffset;
+        if (dayIndex < 0 || dayIndex >= days.length) continue;
+
+        final targetDay = days[dayIndex];
+        // Pause all remaining notifications for any day already logged (e.g. today).
+        if (targetDay.isSaved) continue;
+
+        final targetDate = now.add(Duration(days: dayOffset));
+        final startHour = dayOffset == 0 ? now.hour + 1 : 8;
+
+        for (var hour = startHour; hour <= 23; hour++) {
+          final scheduledLocal = DateTime(
+            targetDate.year,
+            targetDate.month,
+            targetDate.day,
+            hour,
+            0,
+          );
+          if (!scheduledLocal.isAfter(now)) continue;
+
+          final tzTime = tz.TZDateTime.from(scheduledLocal, tz.UTC);
+          final id = _baseId + (dayOffset * 100) + hour;
+          final title = dayOffset == 0
+              ? 'Log Today\'s Savings (Day ${targetDay.dayNumber})'
+              : 'Day ${targetDay.dayNumber} Savings Reminder';
+          final body =
+              'Save ₹${targetDay.targetAmount.toInt()} before midnight — past days lock automatically!';
+
+          try {
+            await _plugin.zonedSchedule(
+              id: id,
+              title: title,
+              body: body,
+              scheduledDate: tzTime,
+              notificationDetails: _details,
+              androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+            );
+          } catch (_) {
+            await _plugin.zonedSchedule(
+              id: id,
+              title: title,
+              body: body,
+              scheduledDate: tzTime,
+              notificationDetails: _details,
+              androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            );
+          }
+        }
       }
+    } catch (_) {
+      // Fail gracefully if OS denies alarm scheduling.
     }
-  }
-
-  @override
-  Future<void> sendTestNotification() async {
-    if (kIsWeb) return;
-    if (!_initialized) {
-      await init();
-    }
-    await _plugin.show(
-      id: 9999,
-      title: 'Savings Reminder Active',
-      body:
-          'Hourly reminders are enabled! They pause automatically once you log today\'s savings.',
-      notificationDetails: _details,
-    );
   }
 }

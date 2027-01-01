@@ -58,12 +58,9 @@ class _FakeReminderScheduler implements SavingsReminderScheduler {
   Future<void> init() async {}
 
   @override
-  Future<void> sendTestNotification() async {}
-
-  @override
   Future<void> syncHourlyReminders({
+    required List<SavingsDay> days,
     required SavingsDay todayDay,
-    required SavingsDay? tomorrowDay,
     required bool enabled,
     DateTime? nowOverride,
   }) async {
@@ -380,5 +377,29 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  test('Logging a future target amount today dynamically swaps targets', () async {
+    final repo = SavingsRepository(storage: _InMemoryStorage());
+    await repo.load();
+
+    final today = DateTime(2027, 1, 1); // Day 1 (target ₹1)
+    expect(repo.days[0].targetAmount, 1);
+    expect(repo.days[364].targetAmount, 365);
+
+    // User saves ₹365 on Day 1
+    await repo.logSavings(dayNumber: 1, amount: 365, referenceDate: today);
+
+    expect(repo.days[0].isSaved, isTrue);
+    expect(repo.days[0].savedAmount, 365);
+    expect(repo.days[0].targetAmount, 365);
+    // Day 365 now holds Day 1's old ₹1 target
+    expect(repo.days[364].isSaved, isFalse);
+    expect(repo.days[364].targetAmount, 1);
+
+    // Total 365-day goal stays exactly ₹66,795
+    final stats = repo.computeStats(referenceDate: today);
+    expect(stats.totalGoal, 66795);
+    expect(stats.totalSaved, 365);
   });
 }

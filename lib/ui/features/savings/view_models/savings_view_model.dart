@@ -64,12 +64,9 @@ class SavingsViewModel extends ChangeNotifier {
   }
 
   Future<void> _syncReminders() async {
-    final today = todayDay;
-    final tomorrowIndex = today.dayNumber; // 1-based dayNumber == next 0-based index
-    final tomorrow = tomorrowIndex < days.length ? days[tomorrowIndex] : null;
     await _reminderScheduler.syncHourlyReminders(
-      todayDay: today,
-      tomorrowDay: tomorrow,
+      days: days,
+      todayDay: todayDay,
       enabled: _remindersEnabled,
       nowOverride: todayDate,
     );
@@ -81,9 +78,6 @@ class SavingsViewModel extends ChangeNotifier {
     await _syncReminders();
     notifyListeners();
   }
-
-  Future<void> sendTestNotification() =>
-      _reminderScheduler.sendTestNotification();
 
   void _recompute() {
     _stats = _repository.computeStats(referenceDate: todayDate);

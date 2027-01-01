@@ -4,7 +4,7 @@ import '../../features/savings/view_models/savings_view_model.dart';
 import '../theme/app_theme.dart';
 
 /// Modal sheet showing hourly reminder status (active vs. paused for today)
-/// and allowing the user to toggle reminders or send a test notification.
+/// and allowing the user to enable or disable hourly alerts.
 Future<void> showRemindersSheet({
   required BuildContext context,
   required SavingsViewModel viewModel,
@@ -100,32 +100,12 @@ Future<void> showRemindersSheet({
                   ),
                 ),
                 subtitle: Text(
-                  'Runs even when the app is closed',
+                  'Triggers every hour even when the app is closed',
                   style: TextStyle(color: p.textSecondary, fontSize: 12),
                 ),
                 activeTrackColor: p.accent,
                 value: enabled,
                 onChanged: (val) => viewModel.setRemindersEnabled(val),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton.icon(
-                key: const Key('send_test_notification_btn'),
-                onPressed: enabled
-                    ? () async {
-                        await viewModel.sendTestNotification();
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: const Text('Test notification sent!'),
-                              backgroundColor: p.accent,
-                              behavior: SnackBarBehavior.floating,
-                            ),
-                          );
-                        }
-                      }
-                    : null,
-                icon: const Icon(Icons.send_rounded, size: 18),
-                label: const Text('Send Test Notification'),
               ),
             ],
           ),
