@@ -16,10 +16,24 @@ void main() {
 }
 
 /// Root widget for the 365-Day Savings Challenge & Calculator app.
-class SavingsTrackerApp extends StatelessWidget {
+class SavingsTrackerApp extends StatefulWidget {
   const SavingsTrackerApp({super.key, required this.viewModel});
 
   final SavingsViewModel viewModel;
+
+  @override
+  State<SavingsTrackerApp> createState() => _SavingsTrackerAppState();
+}
+
+class _SavingsTrackerAppState extends State<SavingsTrackerApp> {
+  ThemeMode _themeMode = ThemeMode.dark;
+
+  void _toggleTheme() {
+    setState(() {
+      _themeMode =
+          _themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -27,15 +41,28 @@ class SavingsTrackerApp extends StatelessWidget {
       title: '365 Savings Tracker',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light(),
-      home: HomeShell(viewModel: viewModel),
+      darkTheme: AppTheme.dark(),
+      themeMode: _themeMode,
+      home: HomeShell(
+        viewModel: widget.viewModel,
+        themeMode: _themeMode,
+        onToggleTheme: _toggleTheme,
+      ),
     );
   }
 }
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, required this.viewModel});
+  const HomeShell({
+    super.key,
+    required this.viewModel,
+    required this.themeMode,
+    required this.onToggleTheme,
+  });
 
   final SavingsViewModel viewModel;
+  final ThemeMode themeMode;
+  final VoidCallback onToggleTheme;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -53,6 +80,9 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
+    final isDark = widget.themeMode == ThemeMode.dark;
+
     return ListenableBuilder(
       listenable: widget.viewModel,
       builder: (context, _) {
@@ -60,10 +90,31 @@ class _HomeShellState extends State<HomeShell> {
 
         return Scaffold(
           appBar: AppBar(
-            title: Text(
-              _titles[_selectedIndex],
-              style: const TextStyle(fontWeight: FontWeight.w700),
+            title: AnimatedSwitcher(
+              duration: const Duration(milliseconds: 220),
+              child: Text(
+                _titles[_selectedIndex],
+                key: ValueKey(_titles[_selectedIndex]),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
             ),
+            actions: [
+              IconButton(
+                tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
+                onPressed: widget.onToggleTheme,
+                icon: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 250),
+                  transitionBuilder: (child, anim) =>
+                      RotationTransition(turns: anim, child: child),
+                  child: Icon(
+                    isDark ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                    key: ValueKey(isDark),
+                    color: p.accentBright,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
           ),
           body: vm.isLoading
               ? const Center(child: CircularProgressIndicator())
@@ -74,43 +125,47 @@ class _HomeShellState extends State<HomeShell> {
                     child: Text(vm.error!, textAlign: TextAlign.center),
                   ),
                 )
-              : IndexedStack(
-                  index: _selectedIndex,
-                  children: [
-                    DashboardScreen(
-                      viewModel: vm,
-                      onNavigateToGrid: () =>
-                          setState(() => _selectedIndex = 1),
-                    ),
-                    GridScreen(viewModel: vm),
-                    DailyTrackerScreen(viewModel: vm),
-                    CalculatorScreen(viewModel: vm),
-                  ],
+              : AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 260),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  child: KeyedSubtree(
+                    key: ValueKey(_selectedIndex),
+                    child: switch (_selectedIndex) {
+                      0 => DashboardScreen(
+                        viewModel: vm,
+                        onNavigateToGrid: () =>
+                            setState(() => _selectedIndex = 1),
+                      ),
+                      1 => GridScreen(viewModel: vm),
+                      2 => DailyTrackerScreen(viewModel: vm),
+                      _ => CalculatorScreen(viewModel: vm),
+                    },
+                  ),
                 ),
           bottomNavigationBar: NavigationBar(
             selectedIndex: _selectedIndex,
-            indicatorColor: AppColors.mintSurface,
             onDestinationSelected: (idx) =>
                 setState(() => _selectedIndex = idx),
             destinations: const [
               NavigationDestination(
                 icon: Icon(Icons.dashboard_outlined),
-                selectedIcon: Icon(Icons.dashboard, color: AppColors.forestDark),
+                selectedIcon: Icon(Icons.dashboard_rounded),
                 label: 'Dashboard',
               ),
               NavigationDestination(
                 icon: Icon(Icons.grid_view_outlined),
-                selectedIcon: Icon(Icons.grid_view, color: AppColors.forestDark),
+                selectedIcon: Icon(Icons.grid_view_rounded),
                 label: '1-365 Grid',
               ),
               NavigationDestination(
                 icon: Icon(Icons.checklist_rounded),
-                selectedIcon: Icon(Icons.checklist_rounded, color: AppColors.forestDark),
+                selectedIcon: Icon(Icons.checklist_rounded),
                 label: 'Tracker',
               ),
               NavigationDestination(
                 icon: Icon(Icons.calculate_outlined),
-                selectedIcon: Icon(Icons.calculate, color: AppColors.forestDark),
+                selectedIcon: Icon(Icons.calculate_rounded),
                 label: 'Calculator',
               ),
             ],

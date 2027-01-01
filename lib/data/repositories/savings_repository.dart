@@ -64,17 +64,20 @@ class SavingsRepository {
     return _days[diff];
   }
 
-  /// Logs an amount saved for [dayNumber]. If [accumulate] is true, adds to existing.
-  Future<void> logSavings({
+  /// Logs an amount saved for [dayNumber]. Past days cannot be modified.
+  Future<bool> logSavings({
     required int dayNumber,
     required double amount,
     String? note,
     bool accumulate = false,
+    DateTime? referenceDate,
   }) async {
     final index = dayNumber - 1;
-    if (index < 0 || index >= _days.length) return;
+    if (index < 0 || index >= _days.length) return false;
 
     final current = _days[index];
+    if (current.isPastDay(referenceDate ?? DateTime.now())) return false;
+
     final nextAmount = accumulate ? current.savedAmount + amount : amount;
     final clampedAmount = nextAmount < 0 ? 0.0 : nextAmount;
 
@@ -84,33 +87,42 @@ class SavingsRepository {
       note: note ?? current.note,
     );
     await _storage.saveDays(_days);
+    return true;
   }
 
   /// Toggles a day between saved (at its target amount) and unsaved (₹0).
-  Future<void> toggleDay(int dayNumber) async {
+  /// Past days cannot be modified.
+  Future<bool> toggleDay(int dayNumber, {DateTime? referenceDate}) async {
     final index = dayNumber - 1;
-    if (index < 0 || index >= _days.length) return;
+    if (index < 0 || index >= _days.length) return false;
 
     final current = _days[index];
+    if (current.isPastDay(referenceDate ?? DateTime.now())) return false;
+
     final nextSaved = !current.isSaved;
     _days[index] = current.copyWith(
       isSaved: nextSaved,
       savedAmount: nextSaved ? current.targetAmount : 0,
     );
     await _storage.saveDays(_days);
+    return true;
   }
 
   /// Updates a specific day's saved amount, completion flag, or note.
-  Future<void> updateDay(
+  /// Past days cannot be modified.
+  Future<bool> updateDay(
     int dayNumber, {
     double? savedAmount,
     bool? isSaved,
     String? note,
+    DateTime? referenceDate,
   }) async {
     final index = dayNumber - 1;
-    if (index < 0 || index >= _days.length) return;
+    if (index < 0 || index >= _days.length) return false;
 
     final current = _days[index];
+    if (current.isPastDay(referenceDate ?? DateTime.now())) return false;
+
     final nextAmount = savedAmount ?? current.savedAmount;
     final nextIsSaved = isSaved ?? (nextAmount > 0);
     _days[index] = current.copyWith(
@@ -119,6 +131,7 @@ class SavingsRepository {
       note: note ?? current.note,
     );
     await _storage.saveDays(_days);
+    return true;
   }
 
   /// Applies a new challenge configuration, optionally preserving existing saved days.

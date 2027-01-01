@@ -4,6 +4,7 @@ import '../../../../domain/models/savings_day.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/day_detail_sheet.dart';
+import '../../../core/widgets/motion_primitives.dart';
 import '../../savings/view_models/savings_view_model.dart';
 
 enum _GridFilter { all, saved, remaining }
@@ -34,6 +35,7 @@ class _GridScreenState extends State<GridScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final stats = widget.viewModel.stats;
     final filtered = _filteredDays(widget.viewModel.days);
     final width = MediaQuery.sizeOf(context).width;
@@ -44,7 +46,7 @@ class _GridScreenState extends State<GridScreen> {
         Container(
           width: double.infinity,
           padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-          color: Colors.white,
+          color: p.surface,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -53,27 +55,27 @@ class _GridScreenState extends State<GridScreen> {
                   Expanded(
                     child: Text(
                       '${stats.daysCompleted} / ${stats.totalDays} days crossed off',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.darkText,
+                        color: p.textPrimary,
                       ),
                     ),
                   ),
                   Text(
                     AppFormatters.currency(stats.totalSaved),
-                    style: const TextStyle(
+                    style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w800,
-                      color: AppColors.emerald,
+                      color: p.accentBright,
                     ),
                   ),
                 ],
               ),
               const SizedBox(height: 4),
-              const Text(
+              Text(
                 'Tap a tile to toggle saved • Long-press to edit amount or note',
-                style: TextStyle(fontSize: 12, color: AppColors.slateText),
+                style: TextStyle(fontSize: 12, color: p.textSecondary),
               ),
               const SizedBox(height: 10),
               Row(
@@ -102,13 +104,13 @@ class _GridScreenState extends State<GridScreen> {
             ],
           ),
         ),
-        const Divider(height: 1, color: AppColors.cardBorder),
+        Divider(height: 1, color: p.border),
         Expanded(
           child: filtered.isEmpty
-              ? const Center(
+              ? Center(
                   child: Text(
                     'No tiles match this filter yet.',
-                    style: TextStyle(color: AppColors.slateText),
+                    style: TextStyle(color: p.textSecondary),
                   ),
                 )
               : GridView.builder(
@@ -122,13 +124,32 @@ class _GridScreenState extends State<GridScreen> {
                   itemCount: filtered.length,
                   itemBuilder: (context, index) {
                     final day = filtered[index];
+                    final locked = widget.viewModel.isDayLocked(day);
                     return _GridTile(
                       day: day,
-                      onTap: () => widget.viewModel.toggleDay(day.dayNumber),
+                      locked: locked,
+                      onTap: () {
+                        if (locked) {
+                          showDayDetailSheet(
+                            context: context,
+                            day: day,
+                            isReadOnly: true,
+                            onSave:
+                                ({
+                                  required savedAmount,
+                                  required isSaved,
+                                  required note,
+                                }) async {},
+                          );
+                        } else {
+                          widget.viewModel.toggleDay(day.dayNumber);
+                        }
+                      },
                       onLongPress: () {
                         showDayDetailSheet(
                           context: context,
                           day: day,
+                          isReadOnly: locked,
                           onSave:
                               ({
                                 required savedAmount,
@@ -166,19 +187,18 @@ class _FilterChipButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     return ChoiceChip(
       label: Text(label),
       selected: selected,
       onSelected: (_) => onTap(),
-      selectedColor: AppColors.mintSurface,
-      backgroundColor: AppColors.offWhite,
-      side: BorderSide(
-        color: selected ? AppColors.emerald : AppColors.cardBorder,
-      ),
+      selectedColor: p.accentSoft,
+      backgroundColor: p.surfaceElevated,
+      side: BorderSide(color: selected ? p.accent : p.border),
       labelStyle: TextStyle(
         fontSize: 12,
         fontWeight: FontWeight.w600,
-        color: selected ? AppColors.forestDark : AppColors.slateText,
+        color: selected ? p.accentBright : p.textSecondary,
       ),
     );
   }
@@ -187,60 +207,92 @@ class _FilterChipButton extends StatelessWidget {
 class _GridTile extends StatelessWidget {
   const _GridTile({
     required this.day,
+    required this.locked,
     required this.onTap,
     required this.onLongPress,
   });
 
   final SavingsDay day;
+  final bool locked;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final isSaved = day.isSaved;
     final displayAmount = isSaved ? day.savedAmount : day.targetAmount;
 
-    return Material(
-      color: isSaved ? AppColors.emerald : Colors.white,
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(
-              color: isSaved ? AppColors.forestDark : AppColors.cardBorder,
+    return BouncyTapScale(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          color: isSaved ? p.accent : p.surface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: isSaved ? p.accentBright : p.border,
+          ),
+          boxShadow: isSaved
+              ? [
+                  BoxShadow(
+                    color: p.accent.withValues(alpha: 0.28),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ]
+              : null,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Text(
+              AppFormatters.currency(displayAmount),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: isSaved
+                    ? (p.isDark ? const Color(0xFF041411) : Colors.white)
+                    : p.textPrimary,
+              ),
             ),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                AppFormatters.currency(displayAmount),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: isSaved ? Colors.white : AppColors.darkText,
+            const SizedBox(height: 1),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (locked) ...[
+                  Icon(
+                    Icons.lock_outline_rounded,
+                    size: 9,
+                    color: isSaved
+                        ? (p.isDark
+                              ? const Color(0xFF041411).withValues(alpha: 0.75)
+                              : Colors.white.withValues(alpha: 0.85))
+                        : p.textSecondary,
+                  ),
+                  const SizedBox(width: 2),
+                ],
+                Text(
+                  'D${day.dayNumber}',
+                  style: TextStyle(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w600,
+                    color: isSaved
+                        ? (p.isDark
+                              ? const Color(0xFF041411).withValues(alpha: 0.75)
+                              : Colors.white.withValues(alpha: 0.85))
+                        : p.textSecondary,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 1),
-              Text(
-                'D${day.dayNumber}',
-                style: TextStyle(
-                  fontSize: 9,
-                  fontWeight: FontWeight.w600,
-                  color: isSaved
-                      ? AppColors.mintSurface
-                      : AppColors.slateText,
-                ),
-              ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ),
       ),
     );

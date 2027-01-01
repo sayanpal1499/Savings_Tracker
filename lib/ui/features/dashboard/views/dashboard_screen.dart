@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/day_detail_sheet.dart';
+import '../../../core/widgets/motion_primitives.dart';
 import '../../savings/view_models/savings_view_model.dart';
 import '../widgets/monthly_breakdown_card.dart';
 import '../widgets/savings_heatmap_card.dart';
@@ -27,47 +28,60 @@ class DashboardScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
-        _HeroSummaryCard(
-          totalSaved: stats.totalSaved,
-          totalGoal: stats.totalGoal,
-          remaining: stats.remaining,
-          daysCompleted: stats.daysCompleted,
-          totalDays: stats.totalDays,
-          progressRate: stats.progressRate,
-          currentStreak: stats.currentStreak,
+        StaggeredEntrance(
+          index: 0,
+          child: _HeroSummaryCard(
+            totalSaved: stats.totalSaved,
+            totalGoal: stats.totalGoal,
+            remaining: stats.remaining,
+            daysCompleted: stats.daysCompleted,
+            totalDays: stats.totalDays,
+            progressRate: stats.progressRate,
+            currentStreak: stats.currentStreak,
+          ),
         ),
         const SizedBox(height: 16),
-        TodaySavingsPanel(
-          todayDay: viewModel.todayDay,
-          onLogSavings: viewModel.logTodaySavings,
-          onCompleteTarget: viewModel.completeTodayTarget,
+        StaggeredEntrance(
+          index: 1,
+          child: TodaySavingsPanel(
+            todayDay: viewModel.todayDay,
+            onLogSavings: viewModel.logTodaySavings,
+            onCompleteTarget: viewModel.completeTodayTarget,
+          ),
         ),
         const SizedBox(height: 16),
-        SavingsHeatmapCard(
-          days: viewModel.days,
-          onViewAllTap: onNavigateToGrid,
-          onTapDay: (day) {
-            showDayDetailSheet(
-              context: context,
-              day: day,
-              onSave:
-                  ({
-                    required savedAmount,
-                    required isSaved,
-                    required note,
-                  }) async {
-                    await viewModel.updateDay(
-                      day.dayNumber,
-                      savedAmount: savedAmount,
-                      isSaved: isSaved,
-                      note: note,
-                    );
-                  },
-            );
-          },
+        StaggeredEntrance(
+          index: 2,
+          child: SavingsHeatmapCard(
+            days: viewModel.days,
+            onViewAllTap: onNavigateToGrid,
+            onTapDay: (day) {
+              showDayDetailSheet(
+                context: context,
+                day: day,
+                isReadOnly: viewModel.isDayLocked(day),
+                onSave:
+                    ({
+                      required savedAmount,
+                      required isSaved,
+                      required note,
+                    }) async {
+                      await viewModel.updateDay(
+                        day.dayNumber,
+                        savedAmount: savedAmount,
+                        isSaved: isSaved,
+                        note: note,
+                      );
+                    },
+              );
+            },
+          ),
         ),
         const SizedBox(height: 16),
-        MonthlyBreakdownCard(summaries: stats.monthlySummaries),
+        StaggeredEntrance(
+          index: 3,
+          child: MonthlyBreakdownCard(summaries: stats.monthlySummaries),
+        ),
       ],
     );
   }
@@ -94,39 +108,54 @@ class _HeroSummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
+
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(22),
       decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [AppColors.forestDark, AppColors.emerald],
+        gradient: LinearGradient(
+          colors: [p.heroStart, p.heroEnd],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(
+          color: p.accentBright.withValues(alpha: p.isDark ? 0.35 : 0.15),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: p.accent.withValues(alpha: p.isDark ? 0.22 : 0.18),
+            blurRadius: 26,
+            offset: const Offset(0, 10),
+          ),
+        ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Text(
+              Text(
                 'TOTAL SAVINGS',
                 style: TextStyle(
-                  color: AppColors.mintSurface,
+                  color: Colors.white.withValues(alpha: 0.85),
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
-                  letterSpacing: 0.9,
+                  letterSpacing: 1.0,
                 ),
               ),
               const Spacer(),
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 10,
-                  vertical: 4,
+                  vertical: 5,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.16),
+                  color: Colors.white.withValues(alpha: 0.14),
                   borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.18),
+                  ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -134,7 +163,7 @@ class _HeroSummaryCard extends StatelessWidget {
                     const Icon(
                       Icons.local_fire_department_rounded,
                       size: 14,
-                      color: AppColors.amberAccent,
+                      color: Color(0xFFFBBF24),
                     ),
                     const SizedBox(width: 4),
                     Text(
@@ -150,15 +179,15 @@ class _HeroSummaryCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          Text(
-            AppFormatters.currency(totalSaved),
+          const SizedBox(height: 10),
+          AnimatedCurrencyText(
             key: const Key('hero_total_saved'),
+            amount: totalSaved,
             style: const TextStyle(
               color: Colors.white,
-              fontSize: 34,
+              fontSize: 36,
               fontWeight: FontWeight.w800,
-              letterSpacing: -0.5,
+              letterSpacing: -0.6,
             ),
           ),
           const SizedBox(height: 4),
@@ -170,15 +199,22 @@ class _HeroSummaryCard extends StatelessWidget {
               fontWeight: FontWeight.w500,
             ),
           ),
-          const SizedBox(height: 14),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: LinearProgressIndicator(
-              value: progressRate,
-              minHeight: 9,
-              backgroundColor: Colors.white.withValues(alpha: 0.2),
-              valueColor: const AlwaysStoppedAnimation(AppColors.mintSoft),
-            ),
+          const SizedBox(height: 16),
+          TweenAnimationBuilder<double>(
+            tween: Tween<double>(end: progressRate),
+            duration: const Duration(milliseconds: 650),
+            curve: Curves.easeOutCubic,
+            builder: (context, value, _) {
+              return ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: LinearProgressIndicator(
+                  value: value,
+                  minHeight: 10,
+                  backgroundColor: Colors.white.withValues(alpha: 0.16),
+                  valueColor: AlwaysStoppedAnimation(p.accentBright),
+                ),
+              );
+            },
           ),
           const SizedBox(height: 16),
           Row(
@@ -210,21 +246,22 @@ class _StatPill extends StatelessWidget {
   Widget build(BuildContext context) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         decoration: BoxDecoration(
           color: Colors.white.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
               label,
-              style: const TextStyle(
-                color: AppColors.mintSurface,
+              style: TextStyle(
+                color: Colors.white.withValues(alpha: 0.78),
                 fontSize: 10,
                 fontWeight: FontWeight.w700,
-                letterSpacing: 0.7,
+                letterSpacing: 0.8,
               ),
             ),
             const SizedBox(height: 2),

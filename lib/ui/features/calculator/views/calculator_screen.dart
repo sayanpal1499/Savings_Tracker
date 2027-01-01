@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../../../domain/models/challenge_config.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/motion_primitives.dart';
 import '../../savings/view_models/savings_view_model.dart';
 
 /// Interactive Savings Calculator & 365-Day Challenge Plan Customizer.
@@ -17,11 +18,9 @@ class CalculatorScreen extends StatefulWidget {
 }
 
 class _CalculatorScreenState extends State<CalculatorScreen> {
-  // Goal-to-Daily Calculator state
   final _goalController = TextEditingController(text: '100000');
   double _months = 12;
 
-  // Challenge Customizer state
   late ChallengeType _selectedType;
   late double _multiplier;
   late final TextEditingController _fixedAmountController;
@@ -69,12 +68,13 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
   }
 
   Future<void> _applyPlan() async {
+    final p = context.palette;
     await widget.viewModel.applyChallengeConfig(_previewConfig);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Updated 365-day savings challenge plan!'),
-        backgroundColor: AppColors.emerald,
+      SnackBar(
+        content: const Text('Updated 365-day savings challenge plan!'),
+        backgroundColor: p.accent,
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -116,6 +116,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final targetGoal = double.tryParse(_goalController.text.trim()) ?? 0;
     final totalDays = (_months * 30.4375).round().clamp(1, 3650);
     final dailyNeeded = targetGoal > 0 ? targetGoal / totalDays : 0.0;
@@ -129,41 +130,41 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
-        // 1. Goal-to-Daily Savings Calculator
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(18),
+        StaggeredEntrance(
+          index: 0,
+          child: GlassCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Row(
+                Row(
                   children: [
                     Icon(
                       Icons.calculate_rounded,
-                      color: AppColors.emerald,
+                      color: p.accentBright,
                       size: 22,
                     ),
-                    SizedBox(width: 8),
+                    const SizedBox(width: 8),
                     Text(
                       'Goal Savings Calculator',
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.darkText,
+                        color: p.textPrimary,
                       ),
                     ),
                   ],
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Calculate how much to save daily, weekly, or monthly to hit a custom target.',
-                  style: TextStyle(fontSize: 12, color: AppColors.slateText),
+                  style: TextStyle(fontSize: 12, color: p.textSecondary),
                 ),
                 const SizedBox(height: 14),
                 TextField(
                   controller: _goalController,
                   keyboardType: TextInputType.number,
                   inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  style: TextStyle(color: p.textPrimary),
                   onChanged: (_) => setState(() {}),
                   decoration: const InputDecoration(
                     labelText: 'Target Savings Goal (₹)',
@@ -174,18 +175,18 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
+                    Text(
                       'Timeframe',
                       style: TextStyle(
                         fontWeight: FontWeight.w600,
-                        color: AppColors.darkText,
+                        color: p.textPrimary,
                       ),
                     ),
                     Text(
                       '${_months.toInt()} months (~$totalDays days)',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontWeight: FontWeight.w700,
-                        color: AppColors.emerald,
+                        color: p.accentBright,
                       ),
                     ),
                   ],
@@ -195,29 +196,30 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                   min: 1,
                   max: 36,
                   divisions: 35,
-                  activeColor: AppColors.emerald,
+                  activeColor: p.accentBright,
                   onChanged: (v) => setState(() => _months = v),
                 ),
                 const SizedBox(height: 8),
                 Container(
                   padding: const EdgeInsets.all(14),
                   decoration: BoxDecoration(
-                    color: AppColors.mintSurface.withValues(alpha: 0.55),
+                    color: p.accentSoft,
                     borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: p.border),
                   ),
                   child: Row(
                     children: [
                       _CalcResultTile(
                         label: 'DAILY',
-                        value: AppFormatters.currency(dailyNeeded),
+                        amount: dailyNeeded,
                       ),
                       _CalcResultTile(
                         label: 'WEEKLY',
-                        value: AppFormatters.currency(weeklyNeeded),
+                        amount: weeklyNeeded,
                       ),
                       _CalcResultTile(
                         label: 'MONTHLY',
-                        value: AppFormatters.currency(monthlyNeeded),
+                        amount: monthlyNeeded,
                       ),
                     ],
                   ),
@@ -227,28 +229,26 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
           ),
         ),
         const SizedBox(height: 16),
-
-        // 2. 365-Day Challenge Customizer
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(18),
+        StaggeredEntrance(
+          index: 1,
+          child: GlassCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Row(
+                Row(
                   children: [
                     Icon(
                       Icons.tune_rounded,
-                      color: AppColors.emerald,
+                      color: p.accentBright,
                       size: 22,
                     ),
-                    SizedBox(width: 8),
+                    const SizedBox(width: 8),
                     Text(
                       '365-Day Challenge Plan',
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
-                        color: AppColors.darkText,
+                        color: p.textPrimary,
                       ),
                     ),
                   ],
@@ -264,17 +264,21 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                       for (final type in ChallengeType.values)
                         RadioListTile<ChallengeType>(
                           contentPadding: EdgeInsets.zero,
-                          activeColor: AppColors.emerald,
+                          activeColor: p.accentBright,
                           title: Text(
                             type.label,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontWeight: FontWeight.w600,
                               fontSize: 14,
+                              color: p.textPrimary,
                             ),
                           ),
                           subtitle: Text(
                             type.description,
-                            style: const TextStyle(fontSize: 12),
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: p.textSecondary,
+                            ),
                           ),
                           value: type,
                         ),
@@ -287,6 +291,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                     controller: _fixedAmountController,
                     keyboardType: TextInputType.number,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    style: TextStyle(color: p.textPrimary),
                     onChanged: (_) => setState(() {}),
                     decoration: const InputDecoration(
                       labelText: 'Daily Fixed Amount (₹)',
@@ -294,11 +299,11 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                     ),
                   )
                 else ...[
-                  const Text(
+                  Text(
                     'Challenge Multiplier',
                     style: TextStyle(
                       fontWeight: FontWeight.w600,
-                      color: AppColors.darkText,
+                      color: p.textPrimary,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -311,7 +316,13 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                       return ChoiceChip(
                         label: Text(label),
                         selected: _multiplier == m,
-                        selectedColor: AppColors.mintSurface,
+                        selectedColor: p.accentSoft,
+                        labelStyle: TextStyle(
+                          color: _multiplier == m
+                              ? p.accentBright
+                              : p.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
                         onSelected: (_) => setState(() => _multiplier = m),
                       );
                     }).toList(),
@@ -320,34 +331,41 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                 const SizedBox(height: 12),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text(
+                  title: Text(
                     'Challenge Start Date',
-                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      color: p.textPrimary,
+                    ),
                   ),
-                  subtitle: Text(AppFormatters.date(_startDate)),
+                  subtitle: Text(
+                    AppFormatters.date(_startDate),
+                    style: TextStyle(color: p.textSecondary),
+                  ),
                   trailing: OutlinedButton.icon(
                     onPressed: _pickStartDate,
                     icon: const Icon(Icons.calendar_today, size: 16),
                     label: const Text('Change'),
                   ),
                 ),
-                const Divider(height: 20, color: AppColors.cardBorder),
+                Divider(height: 20, color: p.border),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
+                    Text(
                       'Projected 365-Day Goal',
                       style: TextStyle(
                         fontWeight: FontWeight.w600,
-                        color: AppColors.slateText,
+                        color: p.textSecondary,
                       ),
                     ),
-                    Text(
-                      AppFormatters.currency(previewTotal),
-                      style: const TextStyle(
+                    AnimatedCurrencyText(
+                      amount: previewTotal,
+                      style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
-                        color: AppColors.forestDark,
+                        color: p.accentBright,
                       ),
                     ),
                   ],
@@ -356,10 +374,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                 Text(
                   'Average ${AppFormatters.currency(previewAvg)} / day',
                   textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: AppColors.slateText,
-                  ),
+                  style: TextStyle(fontSize: 12, color: p.textSecondary),
                 ),
                 const SizedBox(height: 16),
                 ElevatedButton(
@@ -382,32 +397,33 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
 }
 
 class _CalcResultTile extends StatelessWidget {
-  const _CalcResultTile({required this.label, required this.value});
+  const _CalcResultTile({required this.label, required this.amount});
 
   final String label;
-  final String value;
+  final double amount;
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     return Expanded(
       child: Column(
         children: [
           Text(
             label,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 10,
               fontWeight: FontWeight.w700,
-              color: AppColors.emerald,
+              color: p.accentBright,
               letterSpacing: 0.8,
             ),
           ),
           const SizedBox(height: 4),
-          Text(
-            value,
-            style: const TextStyle(
+          AnimatedCurrencyText(
+            amount: amount,
+            style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w800,
-              color: AppColors.forestDark,
+              color: p.textPrimary,
             ),
           ),
         ],

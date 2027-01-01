@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../../../domain/models/savings_day.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
+import '../../../core/widgets/motion_primitives.dart';
 
 /// Interactive panel asking "How much have you saved today?" with quick-log actions.
 class TodaySavingsPanel extends StatefulWidget {
@@ -47,6 +48,7 @@ class _TodaySavingsPanelState extends State<TodaySavingsPanel> {
   }
 
   Future<void> _submitCustomAmount({required bool accumulate}) async {
+    final p = context.palette;
     final amount = double.tryParse(_amountController.text.trim());
     if (amount == null || amount <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -79,13 +81,14 @@ class _TodaySavingsPanelState extends State<TodaySavingsPanel> {
         content: Text(
           'Saved ${AppFormatters.currency(amount)} for Day ${widget.todayDay.dayNumber}!',
         ),
-        backgroundColor: AppColors.emerald,
+        backgroundColor: p.accent,
         behavior: SnackBarBehavior.floating,
       ),
     );
   }
 
   Future<void> _handleCompleteTarget() async {
+    final p = context.palette;
     setState(() => _isSubmitting = true);
     await widget.onCompleteTarget();
     if (!mounted) return;
@@ -95,7 +98,7 @@ class _TodaySavingsPanelState extends State<TodaySavingsPanel> {
         content: Text(
           'Day ${widget.todayDay.dayNumber} target (${AppFormatters.currency(widget.todayDay.targetAmount)}) logged!',
         ),
-        backgroundColor: AppColors.emerald,
+        backgroundColor: p.accent,
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -103,178 +106,198 @@ class _TodaySavingsPanelState extends State<TodaySavingsPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final p = context.palette;
     final day = widget.todayDay;
     final alreadySavedToday = day.isSaved;
 
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppColors.mintSurface,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(
-                    Icons.savings_rounded,
-                    color: AppColors.forestDark,
-                    size: 22,
-                  ),
+    return GlassCard(
+      glow: !alreadySavedToday,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: p.accentSoft,
+                  borderRadius: BorderRadius.circular(14),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'How much did you save today?',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.darkText,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Day ${day.dayNumber} • ${AppFormatters.date(day.date)}',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          color: AppColors.slateText,
-                        ),
-                      ),
-                    ],
-                  ),
+                child: Icon(
+                  Icons.savings_rounded,
+                  color: p.accentBright,
+                  size: 22,
                 ),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: alreadySavedToday
-                        ? AppColors.emerald
-                        : AppColors.mintSurface,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    alreadySavedToday
-                        ? 'Saved ${AppFormatters.currency(day.savedAmount)}'
-                        : 'Goal: ${AppFormatters.currency(day.targetAmount)}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: alreadySavedToday
-                          ? Colors.white
-                          : AppColors.forestDark,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'How much did you save today?',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                      ),
                     ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              key: const Key('today_amount_field'),
-              controller: _amountController,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
-              inputFormatters: [
-                FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-              ],
-              decoration: InputDecoration(
-                hintText: 'Enter amount saved today (e.g. 100)',
-                prefixText: '₹ ',
-                prefixStyle: const TextStyle(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 16,
-                  color: AppColors.darkText,
-                ),
-                suffixIcon: IconButton(
-                  tooltip: 'Add a note',
-                  icon: Icon(
-                    _showNoteField
-                        ? Icons.note_alt
-                        : Icons.note_add_outlined,
-                    color: AppColors.emerald,
-                  ),
-                  onPressed: () =>
-                      setState(() => _showNoteField = !_showNoteField),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Day ${day.dayNumber} • ${AppFormatters.date(day.date)}',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: p.textSecondary,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ),
-            if (_showNoteField) ...[
-              const SizedBox(height: 10),
-              TextField(
-                controller: _noteController,
-                decoration: const InputDecoration(
-                  hintText: 'Optional note (e.g., Skipped takeout)',
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 280),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: alreadySavedToday ? p.accent : p.accentSoft,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  alreadySavedToday
+                      ? 'Saved ${AppFormatters.currency(day.savedAmount)}'
+                      : 'Goal: ${AppFormatters.currency(day.targetAmount)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: alreadySavedToday
+                        ? (p.isDark ? const Color(0xFF041411) : Colors.white)
+                        : p.accentBright,
+                  ),
                 ),
               ),
             ],
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final amt in _quickAmounts)
-                  ActionChip(
-                    label: Text('+₹$amt'),
-                    backgroundColor: AppColors.offWhite,
-                    side: const BorderSide(color: AppColors.cardBorder),
-                    labelStyle: const TextStyle(
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.forestDark,
-                    ),
-                    onPressed: () => _addQuickAmount(amt),
-                  ),
-              ],
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            key: const Key('today_amount_field'),
+            controller: _amountController,
+            keyboardType: const TextInputType.numberWithOptions(
+              decimal: true,
             ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                if (!alreadySavedToday) ...[
-                  Expanded(
-                    child: OutlinedButton(
-                      key: const Key('complete_today_target_btn'),
-                      onPressed: _isSubmitting ? null : _handleCompleteTarget,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: AppColors.emerald,
-                        side: const BorderSide(color: AppColors.emerald),
-                        padding: const EdgeInsets.symmetric(vertical: 13),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      child: Text(
-                        'Save ${AppFormatters.currency(day.targetAmount)}',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
+            inputFormatters: [
+              FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+            ],
+            style: TextStyle(
+              color: p.textPrimary,
+              fontWeight: FontWeight.w600,
+              fontSize: 16,
+            ),
+            decoration: InputDecoration(
+              hintText: 'Enter amount saved today (e.g. 100)',
+              prefixText: '₹ ',
+              prefixStyle: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 16,
+                color: p.accentBright,
+              ),
+              suffixIcon: IconButton(
+                tooltip: 'Add a note',
+                icon: Icon(
+                  _showNoteField ? Icons.note_alt : Icons.note_add_outlined,
+                  color: p.accentBright,
+                ),
+                onPressed: () =>
+                    setState(() => _showNoteField = !_showNoteField),
+              ),
+            ),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            child: _showNoteField
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 10),
+                    child: TextField(
+                      controller: _noteController,
+                      style: TextStyle(color: p.textPrimary),
+                      decoration: const InputDecoration(
+                        hintText: 'Optional note (e.g., Skipped takeout)',
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                ],
-                Expanded(
-                  child: ElevatedButton(
-                    key: const Key('log_today_savings_btn'),
-                    onPressed: _isSubmitting
-                        ? null
-                        : () => _submitCustomAmount(
-                            accumulate: alreadySavedToday,
-                          ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final amt in _quickAmounts)
+                BouncyTapScale(
+                  onTap: () => _addQuickAmount(amt),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.surfaceElevated,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: p.border),
+                    ),
                     child: Text(
-                      alreadySavedToday ? 'Add More Today' : 'Log Savings',
+                      '+₹$amt',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                        color: p.accentBright,
+                      ),
                     ),
                   ),
                 ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              if (!alreadySavedToday) ...[
+                Expanded(
+                  child: OutlinedButton(
+                    key: const Key('complete_today_target_btn'),
+                    onPressed: _isSubmitting ? null : _handleCompleteTarget,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: p.accentBright,
+                      side: BorderSide(color: p.accent),
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    child: Text(
+                      'Save ${AppFormatters.currency(day.targetAmount)}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
               ],
-            ),
-          ],
-        ),
+              Expanded(
+                child: ElevatedButton(
+                  key: const Key('log_today_savings_btn'),
+                  onPressed: _isSubmitting
+                      ? null
+                      : () => _submitCustomAmount(
+                          accumulate: alreadySavedToday,
+                        ),
+                  child: Text(
+                    alreadySavedToday ? 'Add More Today' : 'Log Savings',
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

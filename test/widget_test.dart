@@ -90,4 +90,60 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Goal Savings Calculator'), findsOneWidget);
   });
+
+  test('Past days are locked and uneditable in repository', () async {
+    final repo = SavingsRepository(storage: _InMemoryStorage());
+    await repo.load();
+
+    // Suppose today is Jan 5, 2027 (Day 5)
+    final today = DateTime(2027, 1, 5);
+
+    // Past days (Days 1..4) cannot be toggled, logged, or updated
+    expect(await repo.toggleDay(1, referenceDate: today), isFalse);
+    expect(
+      await repo.logSavings(dayNumber: 2, amount: 50, referenceDate: today),
+      isFalse,
+    );
+    expect(
+      await repo.updateDay(3, savedAmount: 100, isSaved: true, referenceDate: today),
+      isFalse,
+    );
+    expect(repo.days[0].isSaved, isFalse);
+    expect(repo.days[1].isSaved, isFalse);
+    expect(repo.days[2].isSaved, isFalse);
+
+    // Today (Day 5) and future (Day 6) remain editable
+    expect(await repo.toggleDay(5, referenceDate: today), isTrue);
+    expect(repo.days[4].isSaved, isTrue);
+    expect(await repo.toggleDay(6, referenceDate: today), isTrue);
+    expect(repo.days[5].isSaved, isTrue);
+  });
+
+  testWidgets('Tapping a past day in Tracker opens read-only locked sheet', (
+    WidgetTester tester,
+  ) async {
+    final repo = SavingsRepository(storage: _InMemoryStorage());
+    final vm = SavingsViewModel(
+      repository: repo,
+      nowProvider: () => DateTime(2027, 1, 3), // Day 3 is today; Days 1-2 past
+    );
+    await vm.initialize();
+
+    await tester.pumpWidget(SavingsTrackerApp(viewModel: vm));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Tracker'));
+    await tester.pumpAndSettle();
+
+    // Tap Day 1 (past day)
+    await tester.tap(find.text('Day 1'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Locked (Past Day) — past records cannot be edited.'),
+      findsOneWidget,
+    );
+    expect(find.text('Close'), findsOneWidget);
+    expect(find.text('Save Changes'), findsNothing);
+  });
 }

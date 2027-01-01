@@ -31,6 +31,9 @@ class SavingsViewModel extends ChangeNotifier {
   DateTime get todayDate => _nowProvider() ?? DateTime.now();
   SavingsDay get todayDay => _repository.getDayForDate(todayDate);
 
+  /// Past days are locked and uneditable.
+  bool isDayLocked(SavingsDay day) => day.isPastDay(todayDate);
+
   Future<void> initialize() async {
     _isLoading = true;
     _error = null;
@@ -63,6 +66,7 @@ class SavingsViewModel extends ChangeNotifier {
       amount: amount,
       note: note,
       accumulate: accumulate,
+      referenceDate: todayDate,
     );
     _recompute();
     notifyListeners();
@@ -75,31 +79,38 @@ class SavingsViewModel extends ChangeNotifier {
       dayNumber: targetDay.dayNumber,
       amount: targetDay.targetAmount,
       accumulate: false,
+      referenceDate: todayDate,
     );
     _recompute();
     notifyListeners();
   }
 
-  /// Toggles any day (1..365) between saved and unsaved.
+  /// Toggles any editable day (today or future) between saved and unsaved.
   Future<void> toggleDay(int dayNumber) async {
-    await _repository.toggleDay(dayNumber);
+    final changed = await _repository.toggleDay(
+      dayNumber,
+      referenceDate: todayDate,
+    );
+    if (!changed) return;
     _recompute();
     notifyListeners();
   }
 
-  /// Updates any day's saved amount, saved status, and note.
+  /// Updates any editable day's saved amount, saved status, and note.
   Future<void> updateDay(
     int dayNumber, {
     double? savedAmount,
     bool? isSaved,
     String? note,
   }) async {
-    await _repository.updateDay(
+    final changed = await _repository.updateDay(
       dayNumber,
       savedAmount: savedAmount,
       isSaved: isSaved,
       note: note,
+      referenceDate: todayDate,
     );
+    if (!changed) return;
     _recompute();
     notifyListeners();
   }
