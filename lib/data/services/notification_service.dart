@@ -11,6 +11,7 @@ abstract class SavingsReminderScheduler {
   Future<void> syncHourlyReminders({
     required List<SavingsDay> days,
     required SavingsDay todayDay,
+    required Set<DateTime> coveredDates,
     required bool enabled,
     DateTime? nowOverride,
   });
@@ -82,6 +83,7 @@ class NotificationService implements SavingsReminderScheduler {
   Future<void> syncHourlyReminders({
     required List<SavingsDay> days,
     required SavingsDay todayDay,
+    required Set<DateTime> coveredDates,
     required bool enabled,
     DateTime? nowOverride,
   }) async {
@@ -108,8 +110,13 @@ class NotificationService implements SavingsReminderScheduler {
         if (dayIndex < 0 || dayIndex >= days.length) continue;
 
         final targetDay = days[dayIndex];
-        // Pause all remaining notifications for any day already logged (e.g. today).
-        if (targetDay.isSaved) continue;
+        final normalizedDate = DateTime(
+          targetDay.date.year,
+          targetDay.date.month,
+          targetDay.date.day,
+        );
+        // No reminders for any covered day (paid, split-covered, or auto-covered).
+        if (targetDay.isSaved || coveredDates.contains(normalizedDate)) continue;
 
         final targetDate = now.add(Duration(days: dayOffset));
         final startHour = dayOffset == 0 ? now.hour + 1 : 8;

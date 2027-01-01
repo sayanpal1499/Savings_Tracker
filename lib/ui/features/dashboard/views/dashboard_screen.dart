@@ -6,6 +6,7 @@ import '../../../core/widgets/day_detail_sheet.dart';
 import '../../../core/widgets/motion_primitives.dart';
 import '../../savings/view_models/savings_view_model.dart';
 import '../widgets/monthly_breakdown_card.dart';
+import '../widgets/pay_back_sheet.dart';
 import '../widgets/savings_heatmap_card.dart';
 import '../widgets/today_savings_panel.dart';
 import '../widgets/withdrawal_sheet.dart';
@@ -29,7 +30,16 @@ class DashboardScreen extends StatelessWidget {
       context: context,
       availableBalance: stats.totalSaved,
       totalGoal: stats.totalGoal,
+      totalDays: stats.totalDays,
       onConfirm: viewModel.withdrawFromSavings,
+    );
+  }
+
+  void _openPayBackSheet(BuildContext context) {
+    showPayBackSheet(
+      context: context,
+      totalOwedPaise: viewModel.totalOwedPaise,
+      onConfirm: viewModel.payBackOwed,
     );
   }
 
@@ -44,6 +54,9 @@ class DashboardScreen extends StatelessWidget {
           index: 0,
           child: _HeroSummaryCard(
             totalSaved: stats.totalSaved,
+            baseGoalPaise: viewModel.baseGoalPaise,
+            extraPaise: viewModel.extraPaise,
+            balancePaise: viewModel.balancePaise,
             totalGoal: stats.totalGoal,
             remaining: stats.remaining,
             daysCompleted: stats.daysCompleted,
@@ -52,6 +65,7 @@ class DashboardScreen extends StatelessWidget {
             currentStreak: stats.currentStreak,
             totalWithdrawn: stats.totalWithdrawn,
             onWithdrawTap: () => _openWithdrawalSheet(context),
+            onPayBackTap: () => _openPayBackSheet(context),
           ),
         ),
         const SizedBox(height: 16),
@@ -59,8 +73,11 @@ class DashboardScreen extends StatelessWidget {
           index: 1,
           child: TodaySavingsPanel(
             todayDay: viewModel.todayDay,
-            onLogSavings: viewModel.logTodaySavings,
-            onCompleteTarget: viewModel.completeTodayTarget,
+            onPlanDeposit: viewModel.planTodayDeposit,
+            onConfirmExact: viewModel.confirmExactDeposit,
+            onConfirmSplit: viewModel.confirmSplitDeposit,
+            onConfirmAdditional: viewModel.confirmAdditionalDeposit,
+            onConfirmExtraOnly: viewModel.confirmExtraOnlyDeposit,
           ),
         ),
         const SizedBox(height: 16),
@@ -106,6 +123,9 @@ class DashboardScreen extends StatelessWidget {
 class _HeroSummaryCard extends StatelessWidget {
   const _HeroSummaryCard({
     required this.totalSaved,
+    required this.baseGoalPaise,
+    required this.extraPaise,
+    required this.balancePaise,
     required this.totalGoal,
     required this.remaining,
     required this.daysCompleted,
@@ -114,9 +134,13 @@ class _HeroSummaryCard extends StatelessWidget {
     required this.currentStreak,
     required this.totalWithdrawn,
     required this.onWithdrawTap,
+    required this.onPayBackTap,
   });
 
   final double totalSaved;
+  final int baseGoalPaise;
+  final int extraPaise;
+  final int balancePaise;
   final double totalGoal;
   final double remaining;
   final int daysCompleted;
@@ -125,6 +149,7 @@ class _HeroSummaryCard extends StatelessWidget {
   final int currentStreak;
   final double totalWithdrawn;
   final VoidCallback onWithdrawTap;
+  final VoidCallback onPayBackTap;
 
   @override
   Widget build(BuildContext context) {
@@ -212,7 +237,9 @@ class _HeroSummaryCard extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            'of ${AppFormatters.currency(totalGoal)} goal • ${AppFormatters.percent(progressRate)}',
+            extraPaise > 0
+                ? 'of ${AppFormatters.currency(baseGoalPaise / 100.0)} + ${AppFormatters.currency(extraPaise / 100.0)} goal • ${AppFormatters.percent(progressRate)}'
+                : 'of ${AppFormatters.currency(totalGoal)} goal • ${AppFormatters.percent(progressRate)}',
             style: TextStyle(
               color: Colors.white.withValues(alpha: 0.85),
               fontSize: 13,
@@ -243,13 +270,42 @@ class _HeroSummaryCard extends StatelessWidget {
                 label: 'REMAINING',
                 value: AppFormatters.currency(remaining),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               _StatPill(
                 label: 'DAYS DONE',
                 value: '$daysCompleted / $totalDays',
               ),
+              const SizedBox(width: 10),
+              _StatPill(
+                label: 'BALANCE',
+                value:
+                    '${balancePaise < 0 ? '-' : ''}${AppFormatters.currency(balancePaise.abs() / 100.0)}',
+                valueColor: balancePaise < 0 ? const Color(0xFFF87171) : null,
+              ),
             ],
           ),
+          if (balancePaise < 0) ...[
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                key: const Key('hero_pay_back_btn'),
+                onPressed: onPayBackTap,
+                icon: const Icon(Icons.restore_rounded, size: 18),
+                label: Text(
+                  'Pay Back (${AppFormatters.currency(balancePaise.abs() / 100.0)} owed)',
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.redAccent,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 11),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
           SizedBox(
             width: double.infinity,
@@ -286,16 +342,21 @@ class _HeroSummaryCard extends StatelessWidget {
 }
 
 class _StatPill extends StatelessWidget {
-  const _StatPill({required this.label, required this.value});
+  const _StatPill({
+    required this.label,
+    required this.value,
+    this.valueColor,
+  });
 
   final String label;
   final String value;
+  final Color? valueColor;
 
   @override
   Widget build(BuildContext context) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
           color: Colors.white.withValues(alpha: 0.12),
           borderRadius: BorderRadius.circular(14),
@@ -310,15 +371,17 @@ class _StatPill extends StatelessWidget {
                 color: Colors.white.withValues(alpha: 0.78),
                 fontSize: 10,
                 fontWeight: FontWeight.w700,
-                letterSpacing: 0.8,
+                letterSpacing: 0.7,
               ),
             ),
             const SizedBox(height: 2),
             Text(
               value,
-              style: const TextStyle(
-                color: Colors.white,
-                fontSize: 15,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: valueColor ?? Colors.white,
+                fontSize: 14,
                 fontWeight: FontWeight.w700,
               ),
             ),

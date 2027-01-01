@@ -4,10 +4,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../domain/models/challenge_config.dart';
 import '../../domain/models/savings_day.dart';
+import '../../domain/models/savings_state.dart';
 import '../../domain/models/savings_withdrawal.dart';
 
 /// Persistence contract for storing and loading savings tracker state.
 abstract class SavingsStorage {
+  Future<SavingsState?> loadStateV2();
+  Future<void> saveStateV2(SavingsState state);
   Future<List<SavingsDay>?> loadDays();
   Future<void> saveDays(List<SavingsDay> days);
   Future<ChallengeConfig?> loadConfig();
@@ -20,10 +23,27 @@ abstract class SavingsStorage {
 
 /// [SavingsStorage] backed by `SharedPreferences`.
 class LocalStorageService implements SavingsStorage {
+  static const _stateV2Key = 'savings_tracker_state_v2';
   static const _daysKey = 'savings_tracker_days_v1';
   static const _configKey = 'savings_tracker_config_v1';
   static const _withdrawalsKey = 'savings_tracker_withdrawals_v1';
   static const _remindersEnabledKey = 'savings_tracker_reminders_enabled_v1';
+
+  @override
+  Future<SavingsState?> loadStateV2() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_stateV2Key);
+    if (raw == null || raw.isEmpty) return null;
+
+    final decoded = jsonDecode(raw) as Map<String, dynamic>;
+    return SavingsState.fromJson(decoded);
+  }
+
+  @override
+  Future<void> saveStateV2(SavingsState state) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_stateV2Key, jsonEncode(state.toJson()));
+  }
 
   @override
   Future<List<SavingsDay>?> loadDays() async {

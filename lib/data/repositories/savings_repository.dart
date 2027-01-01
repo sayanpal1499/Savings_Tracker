@@ -1,103 +1,318 @@
 import 'package:intl/intl.dart';
 
 import '../../domain/models/challenge_config.dart';
+import '../../domain/models/day_record.dart';
 import '../../domain/models/savings_day.dart';
+import '../../domain/models/savings_deposit.dart';
+import '../../domain/models/savings_plan.dart';
+import '../../domain/models/savings_state.dart';
 import '../../domain/models/savings_summary.dart';
+import '../../domain/models/savings_tile.dart';
 import '../../domain/models/savings_withdrawal.dart';
+import '../../domain/services/savings_allocator.dart';
 import '../services/local_storage_service.dart';
 
-/// Single source of truth for the 365-day savings challenge state.
+/// Single source of truth for the active savings plan and its ledger.
 class SavingsRepository {
-  SavingsRepository({SavingsStorage? storage})
-    : _storage = storage ?? LocalStorageService();
+  SavingsRepository({
+    SavingsStorage? storage,
+    SavingsAllocator? allocator,
+  }) : _storage = storage ?? LocalStorageService(),
+       _allocator = allocator ?? const SavingsAllocator();
 
   final SavingsStorage _storage;
+  final SavingsAllocator _allocator;
 
-  ChallengeConfig _config = ChallengeConfig.default2027();
-  List<SavingsDay> _days = [];
-  List<SavingsWithdrawal> _withdrawals = [];
+  late SavingsState _state;
+  bool _loaded = false;
 
-  ChallengeConfig get config => _config;
-  List<SavingsDay> get days => List.unmodifiable(_days);
-  List<SavingsWithdrawal> get withdrawals => List.unmodifiable(_withdrawals);
+  SavingsState get state => _state;
+  SavingsAllocator get allocator => _allocator;
+  SavingsPlan get plan => _state.plan;
+  List<SavingsTile> get tiles => List.unmodifiable(_state.tiles);
+  List<DayRecord> get records => List.unmodifiable(_state.records);
+  List<SavingsDeposit> get deposits => List.unmodifiable(_state.deposits);
+  List<SavingsWithdrawal> get withdrawals =>
+      List.unmodifiable(_state.withdrawals);
 
-  /// Loads persisted days, config, and withdrawals, or initializes a fresh 365-day schedule.
-  Future<void> load() async {
-    final savedConfig = await _storage.loadConfig();
-    if (savedConfig != null) {
-      _config = savedConfig;
-    }
-
-    final savedDays = await _storage.loadDays();
-    if (savedDays != null && savedDays.length == 365) {
-      _days = savedDays;
-      if (_reconcileTargets()) {
-        await _storage.saveDays(_days);
-      }
-    } else {
-      _days = _generateDays(_config);
-      await _storage.saveDays(_days);
-    }
-
-    _withdrawals = await _storage.loadWithdrawals();
+  /// Legacy [ChallengeConfig] view for existing Calculator UI until Phase 4.
+  ChallengeConfig get config {
+    final p = _state.plan;
+    final type = switch (p.style) {
+      PlanStyle.descending || PlanStyle.falling => ChallengeType.descending,
+      PlanStyle.fixed || PlanStyle.equal => ChallengeType.fixed,
+      PlanStyle.ascending || PlanStyle.rising => ChallengeType.ascending,
+    };
+    return ChallengeConfig(
+      type: type,
+      multiplier: p.multiplier,
+      fixedDailyAmount: p.fixedDailyPaise / 100.0,
+      startDate: p.startDate,
+    );
   }
 
-  /// Ensures any already-saved day whose savedAmount matches an unsaved future
-  /// day's target swaps targets so no duplicate target remains in the 1–365 grid.
-  bool _reconcileTargets() {
-    var changed = false;
-    for (var i = 0; i < _days.length; i++) {
-      final day = _days[i];
-      if (!day.isSaved || day.savedAmount <= 0) continue;
-      if (day.savedAmount == day.targetAmount) continue;
+  /// Projected per-date list derived from [_state] for existing screens.
+  List<SavingsDay> get days {
+    if (!_loaded) return const [];
+    final n = _state.plan.totalDays;
+    final tileMap = _state.tileById;
+    final unusedQueue = List<SavingsTile>.from(_state.unusedTiles);
+    var unusedCursor = 0;
 
-      final matchIndex = _days.indexWhere(
+    return List<SavingsDay>.generate(n, (index) {
+      final date = _dateOnly(_state.plan.startDate).add(Duration(days: index));
+      final record = _state.recordForDate(date);
+      final dayDeposits = _state.deposits.where(
         (d) =>
-            d.dayNumber > day.dayNumber &&
-            !d.isSaved &&
-            d.targetAmount == day.savedAmount,
+            d.date.year == date.year &&
+            d.date.month == date.month &&
+            d.date.day == date.day,
       );
-      if (matchIndex != -1) {
-        final matched = _days[matchIndex];
-        _days[matchIndex] = matched.copyWith(targetAmount: day.targetAmount);
-        _days[i] = day.copyWith(targetAmount: matched.targetAmount);
-        changed = true;
-      }
-    }
-    return changed;
-  }
+      final note = dayDeposits
+          .map((d) => d.note)
+          .where((s) => s.isNotEmpty)
+          .join('; ');
 
-  List<SavingsDay> _generateDays(ChallengeConfig config) {
-    return List<SavingsDay>.generate(365, (index) {
-      final dayNumber = index + 1;
-      final date = config.startDate.add(Duration(days: index));
+      if (record != null) {
+        final tile = tileMap[record.tileId];
+        final tileValuePaise = tile?.valuePaise ?? 0;
+        final paidPaise = tileValuePaise - record.owedPaise;
+        return SavingsDay(
+          dayNumber: index + 1,
+          date: date,
+          targetAmount: tileValuePaise / 100.0,
+          savedAmount: paidPaise / 100.0,
+          isSaved: record.status == DayRecordStatus.paid,
+          note: note,
+        );
+      }
+
+      final fallbackTile = unusedCursor < unusedQueue.length
+          ? unusedQueue[unusedCursor++]
+          : _state.tiles[index < _state.tiles.length ? index : 0];
       return SavingsDay(
-        dayNumber: dayNumber,
+        dayNumber: index + 1,
         date: date,
-        targetAmount: config.targetForDay(dayNumber),
+        targetAmount: fallbackTile.valueRupees,
+        savedAmount: 0,
+        isSaved: false,
+        note: note,
       );
     });
   }
 
-  /// Returns the day matching [referenceDate], or Day 1 / Day 365 if outside range.
-  SavingsDay getDayForDate(DateTime referenceDate) {
-    final normalizedRef = DateTime(
-      referenceDate.year,
-      referenceDate.month,
-      referenceDate.day,
+  DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  /// Loads v2 state, or migrates existing v1 data once (keeping v1 keys as backup),
+  /// or initializes a fresh classic 2027 plan.
+  Future<void> load({DateTime? referenceDate}) async {
+    final now = _dateOnly(referenceDate ?? DateTime.now());
+
+    final existingV2 = await _storage.loadStateV2();
+    if (existingV2 != null) {
+      _state = existingV2;
+      _loaded = true;
+      return;
+    }
+
+    // One-time migration from v1 storage (keep old keys intact as backup).
+    final v1Days = await _storage.loadDays();
+    final v1Config = await _storage.loadConfig();
+    final v1Withdrawals = await _storage.loadWithdrawals();
+
+    if (v1Days != null && v1Days.isNotEmpty) {
+      _state = _migrateFromV1(
+        v1Days: v1Days,
+        v1Config: v1Config ?? ChallengeConfig.default2027(),
+        v1Withdrawals: v1Withdrawals,
+        upgradeDate: now,
+      );
+      await _storage.saveStateV2(_state);
+      _loaded = true;
+      return;
+    }
+
+    // Fresh install: default classic 2027 plan.
+    final defaultPlan = SavingsPlan.classic2027();
+    final generatedTiles = _allocator.generateTilesForPlan(defaultPlan);
+    _state = SavingsState(
+      plan: defaultPlan,
+      tiles: generatedTiles,
+      records: const [],
+      deposits: const [],
+      withdrawals: const [],
+      lastProcessedDate: now,
     );
-    final normalizedStart = DateTime(
-      _config.startDate.year,
-      _config.startDate.month,
-      _config.startDate.day,
-    );
-    final diff = normalizedRef.difference(normalizedStart).inDays;
-    if (diff < 0) return _days.first;
-    if (diff >= _days.length) return _days.last;
-    return _days[diff];
+    await _storage.saveStateV2(_state);
+    _loaded = true;
   }
 
-  /// Logs an amount saved for [dayNumber]. Only today's record can be modified.
+  SavingsState _migrateFromV1({
+    required List<SavingsDay> v1Days,
+    required ChallengeConfig v1Config,
+    required List<SavingsWithdrawal> v1Withdrawals,
+    required DateTime upgradeDate,
+  }) {
+    final style = switch (v1Config.type) {
+      ChallengeType.ascending => PlanStyle.ascending,
+      ChallengeType.descending => PlanStyle.descending,
+      ChallengeType.fixed => PlanStyle.fixed,
+    };
+    final start = _dateOnly(v1Config.startDate);
+    final end = start.add(const Duration(days: 364));
+    final plan = SavingsPlan(
+      id: 'migrated_v1',
+      name: '365-Day Challenge',
+      startDate: start,
+      endDate: end,
+      goalPaise: (v1Config.totalGoal * 100).round(),
+      style: style,
+      multiplier: v1Config.multiplier,
+      fixedDailyPaise: (v1Config.fixedDailyAmount * 100).round(),
+    );
+
+    final generatedTiles = _allocator.generateTilesForPlan(plan);
+    final remainingTiles = List<SavingsTile>.from(generatedTiles);
+    final deposits = <SavingsDeposit>[];
+    final records = <DayRecord>[];
+
+    var seq = 0;
+    for (final day in v1Days) {
+      if (!day.isSaved || day.savedAmount <= 0) continue;
+      final amountPaise = (day.savedAmount * 100).round();
+      final dDate = _dateOnly(day.date);
+
+      deposits.add(
+        SavingsDeposit(
+          id: 'migrated_${seq++}',
+          date: dDate,
+          amountPaise: amountPaise,
+          note: day.note,
+        ),
+      );
+
+      // Mark matching unused tile, otherwise largest unused tile <= savedAmount.
+      var matchIdx = remainingTiles.indexWhere(
+        (t) => t.valuePaise == amountPaise,
+      );
+      if (matchIdx == -1) {
+        var bestIdx = -1;
+        var bestVal = -1;
+        for (var i = 0; i < remainingTiles.length; i++) {
+          final v = remainingTiles[i].valuePaise;
+          if (v <= amountPaise && v > bestVal) {
+            bestVal = v;
+            bestIdx = i;
+          }
+        }
+        matchIdx = bestIdx;
+      }
+
+      if (matchIdx != -1) {
+        final tile = remainingTiles.removeAt(matchIdx);
+        records.add(
+          DayRecord(
+            date: dDate,
+            tileId: tile.id,
+            status: DayRecordStatus.paid,
+            source: DayRecordSource.manual,
+            owedPaise: 0,
+          ),
+        );
+      }
+    }
+
+    return SavingsState(
+      plan: plan,
+      tiles: generatedTiles,
+      records: records,
+      deposits: deposits,
+      withdrawals: List<SavingsWithdrawal>.from(v1Withdrawals),
+      lastProcessedDate: upgradeDate,
+    );
+  }
+
+  /// Returns the projected day matching [referenceDate], or first/last if outside range.
+  SavingsDay getDayForDate(DateTime referenceDate) {
+    final projected = days;
+    final normalizedRef = _dateOnly(referenceDate);
+    final normalizedStart = _dateOnly(_state.plan.startDate);
+    final diff = normalizedRef.difference(normalizedStart).inDays;
+    if (diff < 0) return projected.first;
+    if (diff >= projected.length) return projected.last;
+    return projected[diff];
+  }
+
+  /// Plans allocation options for a deposit of [amountPaise] on [date].
+  DepositPlan planDeposit({
+    required DateTime date,
+    required int amountPaise,
+  }) {
+    return _allocator.planDeposit(
+      state: _state,
+      date: date,
+      amountPaise: amountPaise,
+    );
+  }
+
+  Future<void> applyExactDeposit({
+    required ExactAllocation allocation,
+    required DateTime depositDate,
+    String note = '',
+  }) async {
+    _state = _allocator.applyExact(
+      state: _state,
+      allocation: allocation,
+      depositDate: depositDate,
+      note: note,
+    );
+    await _storage.saveStateV2(_state);
+  }
+
+  Future<void> applySplitDeposit({
+    required SplitAllocation allocation,
+    required DateTime depositDate,
+    String note = '',
+  }) async {
+    _state = _allocator.applySplit(
+      state: _state,
+      allocation: allocation,
+      depositDate: depositDate,
+      note: note,
+    );
+    await _storage.saveStateV2(_state);
+  }
+
+  Future<void> applyAdditionalDeposit({
+    required AdditionalAllocation allocation,
+    required DateTime depositDate,
+    String note = '',
+  }) async {
+    _state = _allocator.applyAdditional(
+      state: _state,
+      allocation: allocation,
+      depositDate: depositDate,
+      note: note,
+    );
+    await _storage.saveStateV2(_state);
+  }
+
+  Future<void> applyExtraOnlyDeposit({
+    required int amountPaise,
+    required DateTime depositDate,
+    String note = '',
+  }) async {
+    _state = _allocator.applyExtraOnly(
+      state: _state,
+      amountPaise: amountPaise,
+      depositDate: depositDate,
+      note: note,
+    );
+    await _storage.saveStateV2(_state);
+  }
+
+  /// Logs an amount saved for [dayNumber]. Only today's date inside the plan can be logged.
+  /// Never duplicates an already-used tile.
   Future<bool> logSavings({
     required int dayNumber,
     required double amount,
@@ -105,62 +320,68 @@ class SavingsRepository {
     bool accumulate = false,
     DateTime? referenceDate,
   }) async {
-    final index = dayNumber - 1;
-    if (index < 0 || index >= _days.length) return false;
+    final today = _dateOnly(referenceDate ?? DateTime.now());
+    final targetDate = _dateOnly(
+      _state.plan.startDate,
+    ).add(Duration(days: dayNumber - 1));
+    if (targetDate != today) return false;
 
-    final current = _days[index];
-    if (!current.isToday(referenceDate ?? DateTime.now())) return false;
+    final amountPaise = (amount * 100).round();
+    final depositPlan = _allocator.planDeposit(
+      state: _state,
+      date: today,
+      amountPaise: amountPaise,
+    );
+    if (!depositPlan.isValid) return false;
 
-    final nextAmount = accumulate ? current.savedAmount + amount : amount;
-    final clampedAmount = nextAmount < 0 ? 0.0 : nextAmount;
-
-    var updatedTarget = current.targetAmount;
-    if (clampedAmount > 0 && clampedAmount != current.targetAmount) {
-      final matchIndex = _days.indexWhere(
-        (d) =>
-            d.dayNumber > dayNumber &&
-            !d.isSaved &&
-            d.targetAmount == clampedAmount,
+    if (depositPlan.isExactMatch) {
+      await applyExactDeposit(
+        allocation: depositPlan.exactOption!,
+        depositDate: today,
+        note: note ?? '',
       );
-      if (matchIndex != -1) {
-        final matchedDay = _days[matchIndex];
-        _days[matchIndex] = matchedDay.copyWith(
-          targetAmount: current.targetAmount,
-        );
-        updatedTarget = matchedDay.targetAmount;
-      }
+      return true;
     }
 
-    _days[index] = current.copyWith(
-      targetAmount: updatedTarget,
-      savedAmount: clampedAmount,
-      isSaved: clampedAmount > 0,
-      note: note ?? current.note,
+    if (depositPlan.additionalOption != null) {
+      await applyAdditionalDeposit(
+        allocation: depositPlan.additionalOption!,
+        depositDate: today,
+        note: note ?? '',
+      );
+      return true;
+    }
+
+    await applyExtraOnlyDeposit(
+      amountPaise: amountPaise,
+      depositDate: today,
+      note: note ?? '',
     );
-    await _storage.saveDays(_days);
     return true;
   }
 
-  /// Toggles a day between saved (at its target amount) and unsaved (₹0).
-  /// Only today's record can be modified.
+  /// Toggles today's date (used in unit tests). Only today inside the plan can be modified.
   Future<bool> toggleDay(int dayNumber, {DateTime? referenceDate}) async {
-    final index = dayNumber - 1;
-    if (index < 0 || index >= _days.length) return false;
+    final today = _dateOnly(referenceDate ?? DateTime.now());
+    final targetDate = _dateOnly(
+      _state.plan.startDate,
+    ).add(Duration(days: dayNumber - 1));
+    if (targetDate != today || !_state.plan.containsDate(today)) return false;
 
-    final current = _days[index];
-    if (!current.isToday(referenceDate ?? DateTime.now())) return false;
+    final existing = _state.recordForDate(today);
+    if (existing != null) {
+      return false; // Already logged; never silently reset.
+    }
 
-    final nextSaved = !current.isSaved;
-    _days[index] = current.copyWith(
-      isSaved: nextSaved,
-      savedAmount: nextSaved ? current.targetAmount : 0,
+    final projected = getDayForDate(today);
+    return logSavings(
+      dayNumber: dayNumber,
+      amount: projected.targetAmount,
+      referenceDate: today,
     );
-    await _storage.saveDays(_days);
-    return true;
   }
 
-  /// Updates a specific day's saved amount, completion flag, or note.
-  /// Only today's record can be modified.
+  /// Updates today's date (guarded so past and upcoming days can never be edited).
   Future<bool> updateDay(
     int dayNumber, {
     double? savedAmount,
@@ -168,71 +389,123 @@ class SavingsRepository {
     String? note,
     DateTime? referenceDate,
   }) async {
-    final index = dayNumber - 1;
-    if (index < 0 || index >= _days.length) return false;
-
-    final current = _days[index];
-    if (!current.isToday(referenceDate ?? DateTime.now())) return false;
-
-    final nextAmount = savedAmount ?? current.savedAmount;
-    final nextIsSaved = isSaved ?? (nextAmount > 0);
-    _days[index] = current.copyWith(
-      savedAmount: nextIsSaved ? nextAmount : 0,
-      isSaved: nextIsSaved,
-      note: note ?? current.note,
+    final today = _dateOnly(referenceDate ?? DateTime.now());
+    final targetDate = _dateOnly(
+      _state.plan.startDate,
+    ).add(Duration(days: dayNumber - 1));
+    if (targetDate != today || !_state.plan.containsDate(today)) return false;
+    if (savedAmount == null || savedAmount <= 0 || isSaved == false) {
+      return false;
+    }
+    return logSavings(
+      dayNumber: dayNumber,
+      amount: savedAmount,
+      note: note,
+      referenceDate: today,
     );
-    await _storage.saveDays(_days);
+  }
+
+  /// Runs missed-day catch-up for uncovered dates before [today].
+  Future<CatchUpResult> runCatchUp({DateTime? today}) async {
+    final result = _allocator.runCatchUp(
+      state: _state,
+      today: today ?? DateTime.now(),
+    );
+    if (result.state != _state) {
+      _state = result.state;
+      await _storage.saveStateV2(_state);
+    }
+    return result;
+  }
+
+  /// Pays back owed records oldest-first.
+  Future<bool> payBackOwed({
+    required int amountPaise,
+    DateTime? today,
+    String note = 'Owed payback',
+  }) async {
+    if (amountPaise <= 0) return false;
+    _state = _allocator.payBackOwed(
+      state: _state,
+      today: today ?? DateTime.now(),
+      amountPaise: amountPaise,
+      note: note,
+    );
+    await _storage.saveStateV2(_state);
     return true;
   }
 
-  /// Applies a new challenge configuration, optionally preserving existing saved days.
+  /// Applies a new [SavingsPlan] cleanly without silently copying old records.
+  Future<void> applyPlan(SavingsPlan newPlan, {DateTime? referenceDate}) async {
+    final tiles = _allocator.generateTilesForPlan(newPlan);
+    final actualGoal = tiles.fold<int>(0, (sum, t) => sum + t.valuePaise);
+    final normalizedPlan = newPlan.copyWith(goalPaise: actualGoal);
+    _state = SavingsState(
+      plan: normalizedPlan,
+      tiles: tiles,
+      records: const [],
+      deposits: const [],
+      withdrawals: const [],
+      lastProcessedDate: _dateOnly(referenceDate ?? DateTime.now()),
+    );
+    await _storage.saveStateV2(_state);
+  }
+
+  /// Applies a classic [ChallengeConfig] cleanly (Bug 3 fix: never copies old records).
   Future<void> applyConfig(
     ChallengeConfig newConfig, {
-    bool resetProgress = false,
+    bool resetProgress = true,
+    DateTime? referenceDate,
   }) async {
-    _config = newConfig;
-    await _storage.saveConfig(_config);
-
-    if (resetProgress) {
-      _days = _generateDays(_config);
-    } else {
-      _days = List<SavingsDay>.generate(365, (index) {
-        final dayNumber = index + 1;
-        final existing = index < _days.length ? _days[index] : null;
-        return SavingsDay(
-          dayNumber: dayNumber,
-          date: _config.startDate.add(Duration(days: index)),
-          targetAmount: _config.targetForDay(dayNumber),
-          savedAmount: existing?.savedAmount ?? 0,
-          isSaved: existing?.isSaved ?? false,
-          note: existing?.note ?? '',
-        );
-      });
-    }
-    await _storage.saveDays(_days);
+    final style = switch (newConfig.type) {
+      ChallengeType.ascending => PlanStyle.ascending,
+      ChallengeType.descending => PlanStyle.descending,
+      ChallengeType.fixed => PlanStyle.fixed,
+    };
+    final start = _dateOnly(newConfig.startDate);
+    final end = start.add(const Duration(days: 364));
+    final newPlan = SavingsPlan(
+      id: 'plan_${DateTime.now().millisecondsSinceEpoch}',
+      name: '365-Day Challenge',
+      startDate: start,
+      endDate: end,
+      goalPaise: (newConfig.totalGoal * 100).round(),
+      style: style,
+      multiplier: newConfig.multiplier,
+      fixedDailyPaise: (newConfig.fixedDailyAmount * 100).round(),
+    );
+    await applyPlan(newPlan, referenceDate: referenceDate);
   }
 
   /// Withdraws [amount] from available savings with a [reason] and [category].
-  /// Returns false if [amount] <= 0 or exceeds available net savings.
+  /// Tracks [fromExtraPaise] when additional savings are used.
   Future<bool> withdrawFromSavings({
     required double amount,
     required String reason,
     String category = 'Other',
     DateTime? date,
   }) async {
-    if (amount <= 0) return false;
-    final currentStats = computeStats(referenceDate: date);
-    if (amount > currentStats.totalSaved) return false;
+    final amountPaise = (amount * 100).round();
+    if (amountPaise <= 0) return false;
+    if (amountPaise > _state.totalSavedPaise) return false;
+
+    final availableExtra = _state.extraPaise > 0 ? _state.extraPaise : 0;
+    final fromExtra = amountPaise < availableExtra
+        ? amountPaise
+        : availableExtra;
 
     final withdrawal = SavingsWithdrawal(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
-      amount: amount,
+      amountPaise: amountPaise,
+      fromExtraPaise: fromExtra,
       reason: reason.trim(),
       category: category,
       date: date ?? DateTime.now(),
     );
-    _withdrawals = [withdrawal, ..._withdrawals];
-    await _storage.saveWithdrawals(_withdrawals);
+    _state = _state.copyWith(
+      withdrawals: [withdrawal, ..._state.withdrawals],
+    );
+    await _storage.saveStateV2(_state);
     return true;
   }
 
@@ -241,33 +514,26 @@ class SavingsRepository {
   Future<void> saveRemindersEnabled(bool enabled) =>
       _storage.saveRemindersEnabled(enabled);
 
-  /// Resets all 365 days and withdrawals back to ₹0.
-  Future<void> resetAll() async {
-    _days = _generateDays(_config);
-    _withdrawals = [];
-    await _storage.saveDays(_days);
-    await _storage.saveWithdrawals(_withdrawals);
+  /// Resets all records, deposits, and withdrawals for the current plan back to ₹0.
+  Future<void> resetAll({DateTime? referenceDate}) async {
+    await applyPlan(_state.plan, referenceDate: referenceDate);
   }
 
   /// Computes dashboard totals, streaks, cumulative series, and monthly summaries.
   SavingsStats computeStats({DateTime? referenceDate}) {
-    var totalGoal = 0.0;
-    var grossSaved = 0.0;
+    final projectedDays = days;
     var daysCompleted = 0;
     var runningCumulative = 0.0;
     final cumulativeByDay = <int, double>{};
 
-    // Group by (year, month) in chronological order.
     final monthBuckets = <String, List<SavingsDay>>{};
     final monthFormat = DateFormat('MMMM');
 
     var longestStreak = 0;
     var activeRun = 0;
 
-    for (final day in _days) {
-      totalGoal += day.targetAmount;
+    for (final day in projectedDays) {
       final effectiveSaved = day.isSaved ? day.savedAmount : 0.0;
-      grossSaved += effectiveSaved;
       if (day.isSaved) {
         daysCompleted++;
         activeRun++;
@@ -283,20 +549,15 @@ class SavingsRepository {
       monthBuckets.putIfAbsent(key, () => []).add(day);
     }
 
-    final totalWithdrawn = _withdrawals.fold<double>(
-      0.0,
-      (sum, w) => sum + w.amount,
-    );
-    final netSaved = (grossSaved - totalWithdrawn).clamp(0.0, double.infinity);
-
-    // Current streak: count backwards from today (or latest saved day if today isn't saved yet).
     final todayDay = getDayForDate(referenceDate ?? DateTime.now());
     var currentStreak = 0;
     var cursor = todayDay.dayNumber - 1;
-    if (cursor >= 0 && cursor < _days.length && !_days[cursor].isSaved) {
+    if (cursor >= 0 &&
+        cursor < projectedDays.length &&
+        !projectedDays[cursor].isSaved) {
       cursor--;
     }
-    while (cursor >= 0 && _days[cursor].isSaved) {
+    while (cursor >= 0 && projectedDays[cursor].isSaved) {
       currentStreak++;
       cursor--;
     }
@@ -325,17 +586,17 @@ class SavingsRepository {
     }).toList();
 
     return SavingsStats(
-      totalGoal: totalGoal,
-      totalSaved: netSaved,
-      grossSaved: grossSaved,
-      totalWithdrawn: totalWithdrawn,
+      totalGoal: _state.totalGoalPaise / 100.0,
+      totalSaved: _state.totalSavedPaise / 100.0,
+      grossSaved: _state.totalDepositsPaise / 100.0,
+      totalWithdrawn: _state.totalWithdrawalsPaise / 100.0,
       daysCompleted: daysCompleted,
-      totalDays: _days.length,
+      totalDays: projectedDays.length,
       currentStreak: currentStreak,
       longestStreak: longestStreak,
       monthlySummaries: monthlySummaries,
       cumulativeByDay: cumulativeByDay,
-      withdrawals: List.unmodifiable(_withdrawals),
+      withdrawals: List.unmodifiable(_state.withdrawals),
     );
   }
 }

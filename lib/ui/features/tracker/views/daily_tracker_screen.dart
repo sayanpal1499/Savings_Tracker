@@ -1,14 +1,16 @@
 import 'package:flutter/material.dart';
 
+import '../../../../domain/models/day_record.dart';
 import '../../../../domain/models/savings_day.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/day_detail_sheet.dart';
 import '../../savings/view_models/savings_view_model.dart';
 
-enum _TrackerStatusFilter { all, saved, pending }
+enum _TrackerStatusFilter { all, paid, owed, covered, pending }
 
-/// Sequential Day 1 to Day 365 checklist mirroring the 'Daily Tracker' sheet.
+/// One row per calendar date in the active plan, showing its tile,
+/// source (manual, split, auto), and status (Paid, Owed, Covered, Pending).
 class DailyTrackerScreen extends StatefulWidget {
   const DailyTrackerScreen({super.key, required this.viewModel});
 
@@ -22,28 +24,51 @@ class _DailyTrackerScreenState extends State<DailyTrackerScreen> {
   int? _selectedMonth;
   _TrackerStatusFilter _statusFilter = _TrackerStatusFilter.all;
 
-  List<SavingsDay> _filtered(List<SavingsDay> days) {
+  bool _isFutureSplitCovered(SavingsDay day, DayRecord? record, DateTime today) {
+    return record != null &&
+        record.source == DayRecordSource.split &&
+        day.isFutureDay(today);
+  }
+
+  List<SavingsDay> _filtered(List<SavingsDay> days, DateTime today) {
     return days.where((d) {
       if (_selectedMonth != null && d.date.month != _selectedMonth) {
         return false;
       }
+      final record = widget.viewModel.recordForDate(d.date);
+      final isFutureCovered = _isFutureSplitCovered(d, record, today);
       switch (_statusFilter) {
         case _TrackerStatusFilter.all:
           return true;
-        case _TrackerStatusFilter.saved:
-          return d.isSaved;
+        case _TrackerStatusFilter.paid:
+          return record != null &&
+              record.status == DayRecordStatus.paid &&
+              !isFutureCovered;
+        case _TrackerStatusFilter.owed:
+          return record != null && record.status == DayRecordStatus.owed;
+        case _TrackerStatusFilter.covered:
+          return isFutureCovered;
         case _TrackerStatusFilter.pending:
-          return !d.isSaved;
+          return record == null;
       }
     }).toList();
   }
 
+  String _sourceLabel(DayRecordSource source) => switch (source) {
+    DayRecordSource.manual => 'Manual',
+    DayRecordSource.split => 'Split',
+    DayRecordSource.auto => 'Auto',
+  };
+
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final days = _filtered(widget.viewModel.days);
-    final cumulativeByDay = widget.viewModel.stats.cumulativeByDay;
-    final todayNumber = widget.viewModel.todayDay.dayNumber;
+    final vm = widget.viewModel;
+    final today = vm.todayDate;
+    final days = _filtered(vm.days, today);
+    final cumulativeByDay = vm.stats.cumulativeByDay;
+    final todayNumber = vm.todayDay.dayNumber;
+    final tileValues = vm.tileValuesById;
 
     return Column(
       children: [
@@ -101,8 +126,16 @@ class _DailyTrackerScreenState extends State<DailyTrackerScreen> {
                       child: Text('All'),
                     ),
                     DropdownMenuItem(
-                      value: _TrackerStatusFilter.saved,
-                      child: Text('Saved'),
+                      value: _TrackerStatusFilter.paid,
+                      child: Text('Paid'),
+                    ),
+                    DropdownMenuItem(
+                      value: _TrackerStatusFilter.owed,
+                      child: Text('Owed'),
+                    ),
+                    DropdownMenuItem(
+                      value: _TrackerStatusFilter.covered,
+                      child: Text('Covered'),
                     ),
                     DropdownMenuItem(
                       value: _TrackerStatusFilter.pending,
@@ -132,14 +165,45 @@ class _DailyTrackerScreenState extends State<DailyTrackerScreen> {
                   separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, index) {
                     final day = days[index];
+                    final record = vm.recordForDate(day.date);
                     final cumulative = cumulativeByDay[day.dayNumber] ?? 0;
-                    final isToday = day.dayNumber == todayNumber;
-                    final locked = widget.viewModel.isDayLocked(day);
+                    final isToday = day.dayNumber == todayNumber &&
+                        day.isToday(today);
+                    final locked = vm.isDayLocked(day);
+
+                    final isOwed =
+                        record != null && record.status == DayRecordStatus.owed;
+                    final isFutureCovered = _isFutureSplitCovered(
+                      day,
+                      record,
+                      today,
+                    );
+                    final isPaid =
+                        record != null && record.status == DayRecordStatus.paid;
+
+                    final tileAmount = record != null
+                        ? (tileValues[record.tileId] ?? 0) / 100.0
+                        : day.targetAmount;
+
+                    final Color rowColor;
+                    final Color borderColor;
+                    if (isOwed) {
+                      rowColor = Colors.redAccent.withValues(
+                        alpha: p.isDark ? 0.14 : 0.08,
+                      );
+                      borderColor = Colors.redAccent;
+                    } else if (isPaid) {
+                      rowColor = p.accentSoft.withValues(
+                        alpha: p.isDark ? 0.65 : 0.55,
+                      );
+                      borderColor = isToday ? p.accentBright : p.accent;
+                    } else {
+                      rowColor = p.surface;
+                      borderColor = isToday ? p.accentBright : p.border;
+                    }
 
                     return Material(
-                      color: day.isSaved
-                          ? p.accentSoft.withValues(alpha: p.isDark ? 0.65 : 0.55)
-                          : p.surface,
+                      color: rowColor,
                       borderRadius: BorderRadius.circular(14),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(14),
@@ -165,9 +229,7 @@ class _DailyTrackerScreenState extends State<DailyTrackerScreen> {
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(
-                              color: isToday
-                                  ? p.accentBright
-                                  : (day.isSaved ? p.accent : p.border),
+                              color: borderColor,
                               width: isToday ? 1.5 : 1,
                             ),
                           ),
@@ -175,27 +237,39 @@ class _DailyTrackerScreenState extends State<DailyTrackerScreen> {
                             children: [
                               Padding(
                                 padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
+                                  horizontal: 10,
                                 ),
                                 child: Icon(
-                                  day.isSaved
-                                      ? Icons.check_circle_rounded
-                                      : (locked
-                                            ? Icons.lock_outline_rounded
-                                            : Icons.radio_button_unchecked_rounded),
+                                  isOwed
+                                      ? Icons.warning_amber_rounded
+                                      : (isFutureCovered
+                                            ? Icons.verified_outlined
+                                            : (isPaid
+                                                  ? Icons.check_circle_rounded
+                                                  : (locked
+                                                        ? Icons
+                                                              .lock_outline_rounded
+                                                        : Icons
+                                                              .radio_button_unchecked_rounded))),
                                   size: 22,
-                                  color: day.isSaved
-                                      ? p.accentBright
-                                      : (isToday
-                                            ? p.accent
-                                            : p.textSecondary),
+                                  color: isOwed
+                                      ? Colors.redAccent
+                                      : (isPaid
+                                            ? p.accentBright
+                                            : (isToday
+                                                  ? p.accent
+                                                  : p.textSecondary)),
                                 ),
                               ),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Row(
+                                    Wrap(
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      spacing: 6,
+                                      runSpacing: 4,
                                       children: [
                                         Text(
                                           'Day ${day.dayNumber}',
@@ -205,7 +279,6 @@ class _DailyTrackerScreenState extends State<DailyTrackerScreen> {
                                             color: p.textPrimary,
                                           ),
                                         ),
-                                        const SizedBox(width: 6),
                                         Text(
                                           AppFormatters.date(day.date),
                                           style: TextStyle(
@@ -213,37 +286,44 @@ class _DailyTrackerScreenState extends State<DailyTrackerScreen> {
                                             color: p.textSecondary,
                                           ),
                                         ),
-                                        if (isToday) ...[
-                                          const SizedBox(width: 6),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: p.accent,
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                            ),
-                                            child: Text(
-                                              'TODAY',
-                                              style: TextStyle(
-                                                color: p.isDark
-                                                    ? const Color(0xFF041411)
-                                                    : Colors.white,
-                                                fontSize: 9,
-                                                fontWeight: FontWeight.w800,
-                                              ),
-                                            ),
+                                        if (isToday)
+                                          _Badge(
+                                            label: 'TODAY',
+                                            bg: p.accent,
+                                            fg: p.isDark
+                                                ? const Color(0xFF041411)
+                                                : Colors.white,
                                           ),
-                                        ],
+                                        if (isFutureCovered)
+                                          _Badge(
+                                            label: 'Covered',
+                                            bg: p.accentSoft,
+                                            fg: p.accentBright,
+                                          )
+                                        else if (isOwed)
+                                          _Badge(
+                                            label:
+                                                'Owed ${AppFormatters.currency(record.owedPaise / 100.0)}',
+                                            bg: Colors.redAccent.withValues(
+                                              alpha: 0.2,
+                                            ),
+                                            fg: Colors.redAccent,
+                                          ),
+                                        if (record != null)
+                                          _Badge(
+                                            label: _sourceLabel(record.source),
+                                            bg: p.surfaceElevated,
+                                            fg: p.textSecondary,
+                                          ),
                                       ],
                                     ),
                                     const SizedBox(height: 2),
                                     Text(
                                       day.note.isNotEmpty
                                           ? day.note
-                                          : 'Target: ${AppFormatters.currency(day.targetAmount)}',
+                                          : (record != null
+                                                ? 'Tile: ${AppFormatters.currency(tileAmount)}'
+                                                : 'Unassigned'),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
@@ -258,19 +338,17 @@ class _DailyTrackerScreenState extends State<DailyTrackerScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
                                   Text(
-                                    day.isSaved
-                                        ? AppFormatters.currency(
-                                            day.savedAmount,
-                                          )
-                                        : AppFormatters.currency(
-                                            day.targetAmount,
-                                          ),
+                                    record != null
+                                        ? AppFormatters.currency(tileAmount)
+                                        : '—',
                                     style: TextStyle(
                                       fontWeight: FontWeight.w800,
                                       fontSize: 14,
-                                      color: day.isSaved
-                                          ? p.accentBright
-                                          : p.textSecondary,
+                                      color: isOwed
+                                          ? Colors.redAccent
+                                          : (isPaid
+                                                ? p.accentBright
+                                                : p.textSecondary),
                                     ),
                                   ),
                                   const SizedBox(height: 2),
@@ -292,6 +370,29 @@ class _DailyTrackerScreenState extends State<DailyTrackerScreen> {
                 ),
         ),
       ],
+    );
+  }
+}
+
+class _Badge extends StatelessWidget {
+  const _Badge({required this.label, required this.bg, required this.fg});
+
+  final String label;
+  final Color bg;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(color: fg, fontSize: 10, fontWeight: FontWeight.w700),
+      ),
     );
   }
 }

@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 
-import '../../../../domain/models/savings_day.dart';
+import '../../../../domain/models/day_record.dart';
+import '../../../../domain/models/savings_tile.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
-import '../../../core/widgets/day_detail_sheet.dart';
 import '../../../core/widgets/motion_primitives.dart';
 import '../../savings/view_models/savings_view_model.dart';
 
-enum _GridFilter { all, saved, remaining }
+enum _GridFilter { all, paid, owed, unused }
 
-/// Compact 1–365 bingo-style board matching the Excel '1-365 Grid' sheet.
+/// Displays one tile per amount (N tiles) showing paid, owed, and unused states.
 class GridScreen extends StatefulWidget {
   const GridScreen({super.key, required this.viewModel});
 
@@ -22,22 +22,44 @@ class GridScreen extends StatefulWidget {
 class _GridScreenState extends State<GridScreen> {
   _GridFilter _filter = _GridFilter.all;
 
-  List<SavingsDay> _filteredDays(List<SavingsDay> days) {
-    switch (_filter) {
-      case _GridFilter.all:
-        return days;
-      case _GridFilter.saved:
-        return days.where((d) => d.isSaved).toList();
-      case _GridFilter.remaining:
-        return days.where((d) => !d.isSaved).toList();
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final stats = widget.viewModel.stats;
-    final filtered = _filteredDays(widget.viewModel.days);
+    final vm = widget.viewModel;
+    final tiles = vm.tiles;
+    final stats = vm.stats;
+
+    final recordByTile = <String, DayRecord>{
+      for (final r in vm.records) r.tileId: r,
+    };
+
+    var paidCount = 0;
+    var owedCount = 0;
+    for (final t in tiles) {
+      final r = recordByTile[t.id];
+      if (r == null) continue;
+      if (r.status == DayRecordStatus.paid) {
+        paidCount++;
+      } else {
+        owedCount++;
+      }
+    }
+    final unusedCount = tiles.length - paidCount - owedCount;
+
+    final filtered = tiles.where((t) {
+      final r = recordByTile[t.id];
+      switch (_filter) {
+        case _GridFilter.all:
+          return true;
+        case _GridFilter.paid:
+          return r != null && r.status == DayRecordStatus.paid;
+        case _GridFilter.owed:
+          return r != null && r.status == DayRecordStatus.owed;
+        case _GridFilter.unused:
+          return r == null;
+      }
+    }).toList();
+
     final width = MediaQuery.sizeOf(context).width;
     final crossAxisCount = width >= 600 ? 10 : 5;
 
@@ -54,7 +76,7 @@ class _GridScreenState extends State<GridScreen> {
                 children: [
                   Expanded(
                     child: Text(
-                      '${stats.daysCompleted} / ${stats.totalDays} days crossed off',
+                      '$paidCount / ${tiles.length} tiles paid',
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -74,32 +96,39 @@ class _GridScreenState extends State<GridScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                'View-only 1–365 board • Tap any tile to inspect details',
+                '${vm.plan.name} • View-only chart (tap any tile for details)',
                 style: TextStyle(fontSize: 12, color: p.textSecondary),
               ),
               const SizedBox(height: 10),
-              Row(
-                children: [
-                  _FilterChipButton(
-                    label: 'All (${widget.viewModel.days.length})',
-                    selected: _filter == _GridFilter.all,
-                    onTap: () => setState(() => _filter = _GridFilter.all),
-                  ),
-                  const SizedBox(width: 8),
-                  _FilterChipButton(
-                    label: 'Saved (${stats.daysCompleted})',
-                    selected: _filter == _GridFilter.saved,
-                    onTap: () => setState(() => _filter = _GridFilter.saved),
-                  ),
-                  const SizedBox(width: 8),
-                  _FilterChipButton(
-                    label:
-                        'Left (${stats.totalDays - stats.daysCompleted})',
-                    selected: _filter == _GridFilter.remaining,
-                    onTap: () =>
-                        setState(() => _filter = _GridFilter.remaining),
-                  ),
-                ],
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _FilterChipButton(
+                      label: 'All (${tiles.length})',
+                      selected: _filter == _GridFilter.all,
+                      onTap: () => setState(() => _filter = _GridFilter.all),
+                    ),
+                    const SizedBox(width: 8),
+                    _FilterChipButton(
+                      label: 'Paid ($paidCount)',
+                      selected: _filter == _GridFilter.paid,
+                      onTap: () => setState(() => _filter = _GridFilter.paid),
+                    ),
+                    const SizedBox(width: 8),
+                    _FilterChipButton(
+                      label: 'Owed ($owedCount)',
+                      selected: _filter == _GridFilter.owed,
+                      onTap: () => setState(() => _filter = _GridFilter.owed),
+                    ),
+                    const SizedBox(width: 8),
+                    _FilterChipButton(
+                      label: 'Unused ($unusedCount)',
+                      selected: _filter == _GridFilter.unused,
+                      onTap: () => setState(() => _filter = _GridFilter.unused),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -123,29 +152,91 @@ class _GridScreenState extends State<GridScreen> {
                   ),
                   itemCount: filtered.length,
                   itemBuilder: (context, index) {
-                    final day = filtered[index];
-                    final locked = widget.viewModel.isDayLocked(day);
-                    return _GridTile(
-                      day: day,
-                      locked: locked,
-                      onTap: () {
-                        showDayDetailSheet(
-                          context: context,
-                          day: day,
-                          isReadOnly: true,
-                          onSave:
-                              ({
-                                required savedAmount,
-                                required isSaved,
-                                required note,
-                              }) async {},
-                        );
-                      },
+                    final tile = filtered[index];
+                    final record = recordByTile[tile.id];
+                    final tileNumber = tiles.indexOf(tile) + 1;
+
+                    return _ChartTile(
+                      tile: tile,
+                      tileNumber: tileNumber,
+                      record: record,
+                      onTap: () => _showTileDetailDialog(
+                        context,
+                        tile: tile,
+                        tileNumber: tileNumber,
+                        record: record,
+                      ),
                     );
                   },
                 ),
         ),
       ],
+    );
+  }
+
+  void _showTileDetailDialog(
+    BuildContext context, {
+    required SavingsTile tile,
+    required int tileNumber,
+    required DayRecord? record,
+  }) {
+    final p = context.palette;
+    final String statusLabel;
+    if (record == null) {
+      statusLabel = 'Unused';
+    } else if (record.status == DayRecordStatus.paid) {
+      statusLabel = 'Paid (${record.source.name})';
+    } else {
+      statusLabel =
+          'Owed ${AppFormatters.currency(record.owedPaise / 100.0)} (${record.source.name})';
+    }
+
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: p.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: p.border),
+        ),
+        title: Text(
+          'Tile #$tileNumber — ${AppFormatters.currency(tile.valueRupees)}',
+          style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Status: $statusLabel',
+              style: TextStyle(
+                color: record?.status == DayRecordStatus.owed
+                    ? Colors.redAccent
+                    : p.textPrimary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (record != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Assigned Date: ${AppFormatters.date(record.date)}',
+                style: TextStyle(color: p.textSecondary, fontSize: 13),
+              ),
+            ],
+            const SizedBox(height: 10),
+            Text(
+              'View-only record — log today\'s savings from the Dashboard.',
+              style: TextStyle(color: p.textSecondary, fontSize: 12),
+            ),
+          ],
+        ),
+        actions: [
+          OutlinedButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -180,22 +271,48 @@ class _FilterChipButton extends StatelessWidget {
   }
 }
 
-class _GridTile extends StatelessWidget {
-  const _GridTile({
-    required this.day,
-    required this.locked,
+class _ChartTile extends StatelessWidget {
+  const _ChartTile({
+    required this.tile,
+    required this.tileNumber,
+    required this.record,
     required this.onTap,
   });
 
-  final SavingsDay day;
-  final bool locked;
+  final SavingsTile tile;
+  final int tileNumber;
+  final DayRecord? record;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final isSaved = day.isSaved;
-    final displayAmount = isSaved ? day.savedAmount : day.targetAmount;
+    final isPaid = record != null && record!.status == DayRecordStatus.paid;
+    final isOwed = record != null && record!.status == DayRecordStatus.owed;
+
+    final Color bgColor;
+    final Color borderColor;
+    final Color amountColor;
+    final Color subColor;
+
+    if (isPaid) {
+      bgColor = p.accent;
+      borderColor = p.accentBright;
+      amountColor = p.isDark ? const Color(0xFF041411) : Colors.white;
+      subColor = p.isDark
+          ? const Color(0xFF041411).withValues(alpha: 0.75)
+          : Colors.white.withValues(alpha: 0.85);
+    } else if (isOwed) {
+      bgColor = Colors.redAccent.withValues(alpha: p.isDark ? 0.22 : 0.12);
+      borderColor = Colors.redAccent;
+      amountColor = Colors.redAccent;
+      subColor = Colors.redAccent;
+    } else {
+      bgColor = p.surface;
+      borderColor = p.border;
+      amountColor = p.textPrimary;
+      subColor = p.textSecondary;
+    }
 
     return BouncyTapScale(
       onTap: onTap,
@@ -203,15 +320,13 @@ class _GridTile extends StatelessWidget {
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,
         decoration: BoxDecoration(
-          color: isSaved ? p.accent : p.surface,
+          color: bgColor,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: isSaved ? p.accentBright : p.border,
-          ),
-          boxShadow: isSaved
+          border: Border.all(color: borderColor),
+          boxShadow: isPaid
               ? [
                   BoxShadow(
-                    color: p.accent.withValues(alpha: 0.28),
+                    color: p.accent.withValues(alpha: 0.25),
                     blurRadius: 10,
                     offset: const Offset(0, 3),
                   ),
@@ -223,47 +338,23 @@ class _GridTile extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             Text(
-              AppFormatters.currency(displayAmount),
+              AppFormatters.currency(tile.valueRupees),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w700,
-                color: isSaved
-                    ? (p.isDark ? const Color(0xFF041411) : Colors.white)
-                    : p.textPrimary,
+                color: amountColor,
               ),
             ),
             const SizedBox(height: 1),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (locked) ...[
-                  Icon(
-                    Icons.lock_outline_rounded,
-                    size: 9,
-                    color: isSaved
-                        ? (p.isDark
-                              ? const Color(0xFF041411).withValues(alpha: 0.75)
-                              : Colors.white.withValues(alpha: 0.85))
-                        : p.textSecondary,
-                  ),
-                  const SizedBox(width: 2),
-                ],
-                Text(
-                  'D${day.dayNumber}',
-                  style: TextStyle(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w600,
-                    color: isSaved
-                        ? (p.isDark
-                              ? const Color(0xFF041411).withValues(alpha: 0.75)
-                              : Colors.white.withValues(alpha: 0.85))
-                        : p.textSecondary,
-                  ),
-                ),
-              ],
+            Text(
+              isOwed ? 'OWED' : (isPaid ? 'PAID' : '#$tileNumber'),
+              style: TextStyle(
+                fontSize: 9,
+                fontWeight: FontWeight.w700,
+                color: subColor,
+              ),
             ),
           ],
         ),

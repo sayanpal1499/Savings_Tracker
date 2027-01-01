@@ -2,23 +2,34 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../domain/models/savings_day.dart';
+import '../../../../domain/services/savings_allocator.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/formatters.dart';
 import '../../../core/widgets/motion_primitives.dart';
+import 'deposit_allocation_dialog.dart';
 
-/// Interactive panel asking "How much have you saved today?" with quick-log actions.
+/// Interactive panel asking "How much have you saved today?" with preview + confirmation.
 class TodaySavingsPanel extends StatefulWidget {
   const TodaySavingsPanel({
     super.key,
     required this.todayDay,
-    required this.onLogSavings,
-    required this.onCompleteTarget,
+    required this.onPlanDeposit,
+    required this.onConfirmExact,
+    required this.onConfirmSplit,
+    required this.onConfirmAdditional,
+    required this.onConfirmExtraOnly,
   });
 
   final SavingsDay todayDay;
-  final Future<void> Function(double amount, {String? note, bool accumulate})
-  onLogSavings;
-  final Future<void> Function() onCompleteTarget;
+  final DepositPlan Function(double amount) onPlanDeposit;
+  final Future<bool> Function(ExactAllocation allocation, {String note})
+  onConfirmExact;
+  final Future<bool> Function(SplitAllocation allocation, {String note})
+  onConfirmSplit;
+  final Future<bool> Function(AdditionalAllocation allocation, {String note})
+  onConfirmAdditional;
+  final Future<bool> Function(int amountPaise, {String note})
+  onConfirmExtraOnly;
 
   @override
   State<TodaySavingsPanel> createState() => _TodaySavingsPanelState();
@@ -47,10 +58,9 @@ class _TodaySavingsPanelState extends State<TodaySavingsPanel> {
         : next.toStringAsFixed(2);
   }
 
-  Future<void> _submitCustomAmount({required bool accumulate}) async {
+  Future<void> _startDepositFlow(double amount, {bool clearInputs = true}) async {
     final p = context.palette;
-    final amount = double.tryParse(_amountController.text.trim());
-    if (amount == null || amount <= 0) {
+    if (amount <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Enter an amount greater than ₹0 to log.'),
@@ -60,48 +70,88 @@ class _TodaySavingsPanelState extends State<TodaySavingsPanel> {
       return;
     }
 
-    setState(() => _isSubmitting = true);
-    final noteText = _noteController.text.trim();
-    await widget.onLogSavings(
-      amount,
-      note: noteText.isEmpty ? null : noteText,
-      accumulate: accumulate,
+    final plan = widget.onPlanDeposit(amount);
+    if (!plan.isValid) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            plan.errorReason ?? 'Could not log savings for today.',
+          ),
+          backgroundColor: Colors.redAccent,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    final choice = await showDepositAllocationDialog(
+      context: context,
+      plan: plan,
     );
+    if (!mounted || choice == null || choice == DepositChoice.cancel) return;
+
+    setState(() => _isSubmitting = true);
+    final note = _noteController.text.trim();
+    var ok = false;
+    var message = '';
+
+    switch (choice) {
+      case DepositChoice.exact:
+        if (plan.exactOption != null) {
+          ok = await widget.onConfirmExact(plan.exactOption!, note: note);
+          message =
+              'Saved ${AppFormatters.currency(plan.exactOption!.tile.valueRupees)} for ${AppFormatters.date(plan.exactOption!.date)}!';
+        }
+      case DepositChoice.split:
+        if (plan.splitOption != null) {
+          final s = plan.splitOption!;
+          ok = await widget.onConfirmSplit(s, note: note);
+          message =
+              'Split saved: ${AppFormatters.currency(s.firstTile.valueRupees)} + ${AppFormatters.currency(s.secondTile.valueRupees)}!';
+        }
+      case DepositChoice.additional:
+        if (plan.additionalOption != null) {
+          final a = plan.additionalOption!;
+          ok = await widget.onConfirmAdditional(a, note: note);
+          message =
+              'Marked ${AppFormatters.currency(a.tile.valueRupees)} + ${AppFormatters.currency(a.extraPaise / 100.0)} extra!';
+        }
+      case DepositChoice.extraOnly:
+        ok = await widget.onConfirmExtraOnly(plan.amountPaise, note: note);
+        message =
+            'Added ${AppFormatters.currency(plan.amountPaise / 100.0)} to extra savings!';
+      case DepositChoice.cancel:
+        break;
+    }
 
     if (!mounted) return;
-    _amountController.clear();
-    _noteController.clear();
     setState(() {
       _isSubmitting = false;
-      _showNoteField = false;
+      if (ok && clearInputs) {
+        _amountController.clear();
+        _noteController.clear();
+        _showNoteField = false;
+      }
     });
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Saved ${AppFormatters.currency(amount)} for Day ${widget.todayDay.dayNumber}!',
+    if (ok && message.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message),
+          backgroundColor: p.accent,
+          behavior: SnackBarBehavior.floating,
         ),
-        backgroundColor: p.accent,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+      );
+    }
+  }
+
+  Future<void> _submitCustomAmount() async {
+    final amount = double.tryParse(_amountController.text.trim()) ?? 0;
+    await _startDepositFlow(amount, clearInputs: true);
   }
 
   Future<void> _handleCompleteTarget() async {
-    final p = context.palette;
-    setState(() => _isSubmitting = true);
-    await widget.onCompleteTarget();
-    if (!mounted) return;
-    setState(() => _isSubmitting = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          'Day ${widget.todayDay.dayNumber} target (${AppFormatters.currency(widget.todayDay.targetAmount)}) logged!',
-        ),
-        backgroundColor: p.accent,
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
+    await _startDepositFlow(widget.todayDay.targetAmount, clearInputs: false);
   }
 
   @override
@@ -285,11 +335,7 @@ class _TodaySavingsPanelState extends State<TodaySavingsPanel> {
               Expanded(
                 child: ElevatedButton(
                   key: const Key('log_today_savings_btn'),
-                  onPressed: _isSubmitting
-                      ? null
-                      : () => _submitCustomAmount(
-                          accumulate: alreadySavedToday,
-                        ),
+                  onPressed: _isSubmitting ? null : _submitCustomAmount,
                   child: Text(
                     alreadySavedToday ? 'Add More Today' : 'Log Savings',
                   ),

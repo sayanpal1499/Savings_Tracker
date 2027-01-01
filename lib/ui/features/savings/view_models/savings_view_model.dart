@@ -3,9 +3,13 @@ import 'package:flutter/material.dart';
 import '../../../../data/repositories/savings_repository.dart';
 import '../../../../data/services/notification_service.dart';
 import '../../../../domain/models/challenge_config.dart';
+import '../../../../domain/models/day_record.dart';
 import '../../../../domain/models/savings_day.dart';
+import '../../../../domain/models/savings_plan.dart';
 import '../../../../domain/models/savings_summary.dart';
+import '../../../../domain/models/savings_tile.dart';
 import '../../../../domain/models/savings_withdrawal.dart';
+import '../../../../domain/services/savings_allocator.dart';
 
 /// ViewModel managing the 365-day savings challenge state across all tabs.
 class SavingsViewModel extends ChangeNotifier {
@@ -23,7 +27,38 @@ class SavingsViewModel extends ChangeNotifier {
 
   bool _remindersEnabled = true;
   bool get remindersEnabled => _remindersEnabled;
-  bool get isTodayReminderPaused => todayDay.isSaved;
+  bool get isTodayReminderPaused =>
+      _repository.state.recordForDate(todayDate) != null;
+
+  CatchUpResult? _pendingCatchUpSummary;
+  CatchUpResult? get pendingCatchUpSummary => _pendingCatchUpSummary;
+
+  SavingsPlan get plan => _repository.plan;
+  List<SavingsTile> get tiles => _repository.tiles;
+  List<DayRecord> get records => _repository.records;
+  SavingsAllocator get allocator => _repository.allocator;
+
+  int get baseGoalPaise => _repository.state.baseGoalPaise;
+  int get extraPaise => _repository.state.extraPaise;
+  int get totalOwedPaise => _repository.state.totalOwedPaise;
+  int get balancePaise => _repository.state.balancePaise;
+  Map<String, int> get tileValuesById => {
+    for (final t in _repository.tiles) t.id: t.valuePaise,
+  };
+
+  DayRecord? recordForDate(DateTime date) =>
+      _repository.state.recordForDate(date);
+
+  DayRecord? recordForTileId(String tileId) {
+    for (final r in _repository.records) {
+      if (r.tileId == tileId) return r;
+    }
+    return null;
+  }
+
+  void clearCatchUpSummary() {
+    _pendingCatchUpSummary = null;
+  }
 
   bool _isLoading = true;
   bool get isLoading => _isLoading;
@@ -50,9 +85,13 @@ class SavingsViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
-      await _repository.load();
+      await _repository.load(referenceDate: todayDate);
       _remindersEnabled = await _repository.loadRemindersEnabled();
       await _reminderScheduler.init();
+      final catchUp = await _repository.runCatchUp(today: todayDate);
+      if (catchUp.hadMissedDays) {
+        _pendingCatchUpSummary = catchUp;
+      }
       _recompute();
       await _syncReminders();
     } catch (e) {
@@ -64,9 +103,13 @@ class SavingsViewModel extends ChangeNotifier {
   }
 
   Future<void> _syncReminders() async {
+    final coveredDates = {
+      for (final r in _repository.records) r.normalizedDate,
+    };
     await _reminderScheduler.syncHourlyReminders(
       days: days,
       todayDay: todayDay,
+      coveredDates: coveredDates,
       enabled: _remindersEnabled,
       nowOverride: todayDate,
     );
@@ -83,37 +126,114 @@ class SavingsViewModel extends ChangeNotifier {
     _stats = _repository.computeStats(referenceDate: todayDate);
   }
 
+  /// Plans allocation options for depositing [amount] today without saving yet.
+  DepositPlan planTodayDeposit(double amount) {
+    final amountPaise = (amount * 100).round();
+    return _repository.planDeposit(date: todayDate, amountPaise: amountPaise);
+  }
+
+  /// Confirms and saves an exact tile allocation.
+  Future<bool> confirmExactDeposit(
+    ExactAllocation allocation, {
+    String note = '',
+  }) async {
+    await _repository.applyExactDeposit(
+      allocation: allocation,
+      depositDate: todayDate,
+      note: note,
+    );
+    _recompute();
+    await _syncReminders();
+    notifyListeners();
+    return true;
+  }
+
+  /// Confirms and saves a 2-part split allocation (today + tomorrow / next 2 dates).
+  Future<bool> confirmSplitDeposit(
+    SplitAllocation allocation, {
+    String note = '',
+  }) async {
+    await _repository.applySplitDeposit(
+      allocation: allocation,
+      depositDate: todayDate,
+      note: note,
+    );
+    _recompute();
+    await _syncReminders();
+    notifyListeners();
+    return true;
+  }
+
+  /// Confirms and saves an additional allocation (largest unused tile <= A + extra).
+  Future<bool> confirmAdditionalDeposit(
+    AdditionalAllocation allocation, {
+    String note = '',
+  }) async {
+    await _repository.applyAdditionalDeposit(
+      allocation: allocation,
+      depositDate: todayDate,
+      note: note,
+    );
+    _recompute();
+    await _syncReminders();
+    notifyListeners();
+    return true;
+  }
+
+  /// Confirms adding the full amount to extra savings without marking a tile.
+  Future<bool> confirmExtraOnlyDeposit(
+    int amountPaise, {
+    String note = '',
+  }) async {
+    if (amountPaise <= 0) return false;
+    await _repository.applyExtraOnlyDeposit(
+      amountPaise: amountPaise,
+      depositDate: todayDate,
+      note: note,
+    );
+    _recompute();
+    await _syncReminders();
+    notifyListeners();
+    return true;
+  }
+
   /// Logs today's savings from the interactive panel.
-  Future<void> logTodaySavings(
+  /// Returns true only if the deposit succeeded.
+  Future<bool> logTodaySavings(
     double amount, {
     String? note,
     bool accumulate = false,
   }) async {
     final targetDay = todayDay;
-    await _repository.logSavings(
+    final ok = await _repository.logSavings(
       dayNumber: targetDay.dayNumber,
       amount: amount,
       note: note,
       accumulate: accumulate,
       referenceDate: todayDate,
     );
+    if (!ok) return false;
     _recompute();
     await _syncReminders();
     notifyListeners();
+    return true;
   }
 
   /// Marks today's suggested target as saved in one tap.
-  Future<void> completeTodayTarget() async {
+  /// Returns true only if the deposit succeeded.
+  Future<bool> completeTodayTarget() async {
     final targetDay = todayDay;
-    await _repository.logSavings(
+    final ok = await _repository.logSavings(
       dayNumber: targetDay.dayNumber,
       amount: targetDay.targetAmount,
       accumulate: false,
       referenceDate: todayDate,
     );
+    if (!ok) return false;
     _recompute();
     await _syncReminders();
     notifyListeners();
+    return true;
   }
 
   /// Toggles any editable day (today or future) between saved and unsaved.
@@ -148,14 +268,54 @@ class SavingsViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Applies a new challenge configuration from the Calculator tab.
+  /// Applies a custom or classic [SavingsPlan], starting clean and re-syncing reminders.
+  Future<void> applyCustomPlan(SavingsPlan newPlan) async {
+    await _repository.applyPlan(newPlan, referenceDate: todayDate);
+    _recompute();
+    await _syncReminders();
+    notifyListeners();
+  }
+
+  /// Applies a new challenge configuration from the Calculator tab and re-syncs reminders.
   Future<void> applyChallengeConfig(
     ChallengeConfig newConfig, {
-    bool resetProgress = false,
+    bool resetProgress = true,
   }) async {
-    await _repository.applyConfig(newConfig, resetProgress: resetProgress);
+    await _repository.applyConfig(
+      newConfig,
+      resetProgress: resetProgress,
+      referenceDate: todayDate,
+    );
     _recompute();
+    await _syncReminders();
     notifyListeners();
+  }
+
+  /// Runs missed-day catch-up (called on app resume) and re-syncs reminders.
+  Future<CatchUpResult> runCatchUp() async {
+    final result = await _repository.runCatchUp(today: todayDate);
+    if (result.hadMissedDays) {
+      _pendingCatchUpSummary = result;
+      _recompute();
+      await _syncReminders();
+      notifyListeners();
+    }
+    return result;
+  }
+
+  /// Pays back owed records (oldest first) while balance is negative.
+  Future<bool> payBackOwed(double amount, {String note = 'Owed payback'}) async {
+    final amountPaise = (amount * 100).round();
+    final ok = await _repository.payBackOwed(
+      amountPaise: amountPaise,
+      today: todayDate,
+      note: note,
+    );
+    if (!ok) return false;
+    _recompute();
+    await _syncReminders();
+    notifyListeners();
+    return true;
   }
 
   /// Withdraws [amount] from savings with a [reason] and [category].

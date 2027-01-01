@@ -74,7 +74,7 @@ class SavingsHeatmapCard extends StatelessWidget {
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  child: const Text('1-365 Grid →'),
+                  child: const Text('View Grid →'),
                 ),
             ],
           ),

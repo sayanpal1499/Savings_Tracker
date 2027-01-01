@@ -5,15 +5,25 @@ import 'package:savings_tracker/data/services/local_storage_service.dart';
 import 'package:savings_tracker/data/services/notification_service.dart';
 import 'package:savings_tracker/domain/models/challenge_config.dart';
 import 'package:savings_tracker/domain/models/savings_day.dart';
+import 'package:savings_tracker/domain/models/savings_state.dart';
 import 'package:savings_tracker/domain/models/savings_withdrawal.dart';
 import 'package:savings_tracker/main.dart';
 import 'package:savings_tracker/ui/features/savings/view_models/savings_view_model.dart';
 
 class _InMemoryStorage implements SavingsStorage {
+  SavingsState? _stateV2;
   List<SavingsDay>? _days;
   ChallengeConfig? _config;
   List<SavingsWithdrawal> _withdrawals = [];
   bool _remindersEnabled = true;
+
+  @override
+  Future<SavingsState?> loadStateV2() async => _stateV2;
+
+  @override
+  Future<void> saveStateV2(SavingsState state) async {
+    _stateV2 = state;
+  }
 
   @override
   Future<ChallengeConfig?> loadConfig() async => _config;
@@ -61,6 +71,7 @@ class _FakeReminderScheduler implements SavingsReminderScheduler {
   Future<void> syncHourlyReminders({
     required List<SavingsDay> days,
     required SavingsDay todayDay,
+    required Set<DateTime> coveredDates,
     required bool enabled,
     DateTime? nowOverride,
   }) async {
@@ -102,15 +113,25 @@ void main() {
     // Initial state on Dashboard
     expect(find.text('How much did you save today?'), findsOneWidget);
     expect(find.byKey(const Key('hero_total_saved')), findsOneWidget);
-    expect(find.text('₹0'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('hero_total_saved')),
+        matching: find.text('₹0'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('0 / 365'), findsOneWidget);
 
-    // Log ₹150 today via the interactive panel
+    // Log ₹150 today via the interactive panel (opens preview confirmation dialog)
     await tester.enterText(find.byKey(const Key('today_amount_field')), '150');
     final logBtn = find.byKey(const Key('log_today_savings_btn'));
     await tester.ensureVisible(logBtn);
     await tester.pumpAndSettle();
     await tester.tap(logBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Confirm Today\'s Savings'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('deposit_confirm_exact_btn')));
     await tester.pumpAndSettle();
 
     expect(find.text('Saved ₹150'), findsOneWidget);
@@ -121,9 +142,9 @@ void main() {
     expect(find.text('1 / 365'), findsOneWidget);
 
     // Navigate across all bottom tabs
-    await tester.tap(find.text('1-365 Grid'));
+    await tester.tap(find.text('Grid'));
     await tester.pumpAndSettle();
-    expect(find.text('1 / 365 days crossed off'), findsOneWidget);
+    expect(find.text('1 / 365 tiles paid'), findsOneWidget);
 
     await tester.tap(find.text('Tracker'));
     await tester.pumpAndSettle();
@@ -131,7 +152,7 @@ void main() {
 
     await tester.tap(find.text('Calculator'));
     await tester.pumpAndSettle();
-    expect(find.text('Goal Savings Calculator'), findsOneWidget);
+    expect(find.text('Create Custom Savings Plan'), findsOneWidget);
   });
 
   test('Past and upcoming days are locked; only today is editable', () async {
@@ -226,10 +247,10 @@ void main() {
     await tester.pumpWidget(SavingsTrackerApp(viewModel: vm));
     await tester.pumpAndSettle();
 
-    // Tap today's tile in 1-365 Grid
-    await tester.tap(find.text('1-365 Grid'));
+    // Tap tile #1 in Grid
+    await tester.tap(find.text('Grid'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('D1'));
+    await tester.tap(find.text('#1'));
     await tester.pumpAndSettle();
 
     expect(
@@ -379,31 +400,24 @@ void main() {
     );
   });
 
-  test('Logging a future target amount today dynamically swaps targets', () async {
+  test('Logging ₹365 on Day 1 marks tile 365 without duplicating it', () async {
     final repo = SavingsRepository(storage: _InMemoryStorage());
-    await repo.load();
+    await repo.load(referenceDate: DateTime(2027, 1, 1));
 
-    final today = DateTime(2027, 1, 1); // Day 1 (target ₹1)
-    expect(repo.days[0].targetAmount, 1);
-    expect(repo.days[364].targetAmount, 365);
-
-    // User saves ₹365 on Day 1
+    final today = DateTime(2027, 1, 1);
     await repo.logSavings(dayNumber: 1, amount: 365, referenceDate: today);
 
-    expect(repo.days[0].isSaved, isTrue);
-    expect(repo.days[0].savedAmount, 365);
-    expect(repo.days[0].targetAmount, 365);
-    // Day 365 now holds Day 1's old ₹1 target
-    expect(repo.days[364].isSaved, isFalse);
-    expect(repo.days[364].targetAmount, 1);
+    expect(repo.state.records.length, 1);
+    expect(repo.state.records.first.tileId, 'tile_365');
+    expect(repo.state.unusedTiles.any((t) => t.id == 'tile_365'), isFalse);
+    expect(repo.state.unusedTiles.any((t) => t.id == 'tile_1'), isTrue);
 
-    // Total 365-day goal stays exactly ₹66,795
     final stats = repo.computeStats(referenceDate: today);
     expect(stats.totalGoal, 66795);
     expect(stats.totalSaved, 365);
   });
 
-  test('Existing saved day with mismatched target reconciles on load', () async {
+  test('Existing v1 saved data migrates cleanly to v2 preserving backup', () async {
     final storage = _InMemoryStorage();
     final initialDays = List<SavingsDay>.generate(365, (i) {
       final dayNum = i + 1;
@@ -418,12 +432,203 @@ void main() {
     await storage.saveDays(initialDays);
 
     final repo = SavingsRepository(storage: storage);
-    await repo.load();
+    await repo.load(referenceDate: DateTime(2027, 1, 5));
 
-    // D1 target becomes 365, D365 target becomes 1
-    expect(repo.days[0].targetAmount, 365);
-    expect(repo.days[0].savedAmount, 365);
-    expect(repo.days[364].targetAmount, 1);
-    expect(repo.days[364].isSaved, isFalse);
+    // Migrated: D1 marked tile_365, tile_1 still unused, lastProcessedDate = upgradeDate
+    expect(repo.state.records.length, 1);
+    expect(repo.state.records.first.tileId, 'tile_365');
+    expect(repo.state.unusedTiles.any((t) => t.id == 'tile_1'), isTrue);
+    expect(repo.state.lastProcessedDate, DateTime(2027, 1, 5));
+    // Old v1 backup still intact
+    expect(await storage.loadDays(), isNotNull);
+  });
+
+  testWidgets('Duplicate amount opens Split / Additional dialog and saves on confirm', (
+    WidgetTester tester,
+  ) async {
+    final repo = SavingsRepository(storage: _InMemoryStorage());
+    await repo.load(referenceDate: DateTime(2027, 1, 1));
+    // Mark ₹365 used on Day 1
+    await repo.logSavings(
+      dayNumber: 1,
+      amount: 365,
+      referenceDate: DateTime(2027, 1, 1),
+    );
+
+    // Now it's Day 2
+    final vm = SavingsViewModel(
+      repository: repo,
+      reminderScheduler: _FakeReminderScheduler(),
+      nowProvider: () => DateTime(2027, 1, 2),
+    );
+    await vm.initialize();
+
+    await tester.pumpWidget(SavingsTrackerApp(viewModel: vm));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byKey(const Key('today_amount_field')), '365');
+    final logBtn = find.byKey(const Key('log_today_savings_btn'));
+    await tester.ensureVisible(logBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(logBtn);
+    await tester.pumpAndSettle();
+
+    // Dialog shows duplicate message + Split and Additional options
+    expect(find.text('You have already saved ₹365'), findsOneWidget);
+    expect(find.byKey(const Key('deposit_split_option')), findsOneWidget);
+    expect(find.byKey(const Key('deposit_additional_option')), findsOneWidget);
+
+    // Cancel saves nothing
+    await tester.tap(find.byKey(const Key('deposit_cancel_btn')));
+    await tester.pumpAndSettle();
+    expect(repo.state.records.length, 1);
+
+    // Re-open and choose Split (182 today, 183 tomorrow, goal stays 66,795)
+    await tester.tap(logBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('deposit_split_option')));
+    await tester.pumpAndSettle();
+
+    expect(repo.state.records.length, 3);
+    expect(repo.state.totalGoalPaise, 6679500);
+    expect(repo.state.totalSavedPaise, 73000);
+  });
+
+  testWidgets('Missed days catch-up shows summary dialog and Pay Back restores balance', (
+    WidgetTester tester,
+  ) async {
+    final storage = _InMemoryStorage();
+    // Initialize on Day 1 (Jan 1) so lastProcessedDate = Jan 1
+    final initialRepo = SavingsRepository(storage: storage);
+    await initialRepo.load(referenceDate: DateTime(2027, 1, 1));
+
+    // Re-open on Day 3 (Jan 3): Jan 1 (₹1) and Jan 2 (₹2) were missed -> ₹3 owed
+    final repo = SavingsRepository(storage: storage);
+    final vm = SavingsViewModel(
+      repository: repo,
+      reminderScheduler: _FakeReminderScheduler(),
+      nowProvider: () => DateTime(2027, 1, 3),
+    );
+    await vm.initialize();
+
+    await tester.pumpWidget(SavingsTrackerApp(viewModel: vm));
+    await tester.pumpAndSettle();
+
+    // Catch-up summary dialog appears automatically
+    expect(find.text('Missed Days Covered'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('catch_up_ok_btn')));
+    await tester.pumpAndSettle();
+
+    // Negative balance (-₹3) and Pay Back button visible
+    expect(vm.balancePaise, -300);
+    expect(find.byKey(const Key('hero_pay_back_btn')), findsOneWidget);
+
+    // Pay back ₹3 -> clears both owed records oldest-first
+    await tester.tap(find.byKey(const Key('hero_pay_back_btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm_pay_back_btn')));
+    await tester.pumpAndSettle();
+
+    expect(vm.balancePaise, 0);
+    expect(vm.totalOwedPaise, 0);
+    expect(find.byKey(const Key('hero_pay_back_btn')), findsNothing);
+  });
+
+  test('Owed days break streak while paid auto days keep it', () async {
+    final storage = _InMemoryStorage();
+    final repo = SavingsRepository(storage: storage);
+    await repo.load(referenceDate: DateTime(2027, 1, 1));
+
+    // Save ₹1 on Day 1, plus ₹10 extra
+    await repo.logSavings(dayNumber: 1, amount: 1, referenceDate: DateTime(2027, 1, 1));
+    await repo.applyExtraOnlyDeposit(amountPaise: 1000, depositDate: DateTime(2027, 1, 1));
+
+    // Miss Day 2 (covered from extra -> paid auto -> keeps streak = 2!)
+    await repo.runCatchUp(today: DateTime(2027, 1, 3));
+    expect(repo.computeStats(referenceDate: DateTime(2027, 1, 3)).currentStreak, 2);
+
+    // Miss Day 3 with 0 extra left -> owed -> breaks streak = 0!
+    await repo.runCatchUp(today: DateTime(2027, 1, 4));
+    expect(repo.computeStats(referenceDate: DateTime(2027, 1, 4)).currentStreak, 0);
+  });
+
+  testWidgets('Custom plan builder asks confirmation and replaces active plan cleanly', (
+    WidgetTester tester,
+  ) async {
+    final repo = SavingsRepository(storage: _InMemoryStorage());
+    final vm = SavingsViewModel(
+      repository: repo,
+      reminderScheduler: _FakeReminderScheduler(),
+      nowProvider: () => DateTime(2027, 1, 1),
+    );
+    await vm.initialize();
+
+    await tester.pumpWidget(SavingsTrackerApp(viewModel: vm));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Calculator'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const Key('custom_plan_name_field')),
+      'Laptop Fund',
+    );
+    await tester.enterText(
+      find.byKey(const Key('custom_plan_goal_field')),
+      '10000',
+    );
+    await tester.pumpAndSettle();
+
+    final applyBtn = find.byKey(const Key('apply_custom_plan_btn'));
+    await tester.ensureVisible(applyBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(applyBtn);
+    await tester.pumpAndSettle();
+
+    // Confirmation dialog appears before switching plans
+    expect(find.text('Switch Savings Plan?'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('confirm_switch_plan_btn')));
+    await tester.pumpAndSettle();
+
+    expect(vm.plan.name, 'Laptop Fund');
+    expect(vm.plan.goalPaise, 1000000);
+    expect(vm.tiles.length, vm.plan.totalDays);
+    expect(vm.tiles.length, isNot(365));
+  });
+
+  testWidgets('Future split day shows Covered badge in Tracker', (
+    WidgetTester tester,
+  ) async {
+    final repo = SavingsRepository(storage: _InMemoryStorage());
+    await repo.load(referenceDate: DateTime(2027, 1, 1));
+    await repo.logSavings(
+      dayNumber: 1,
+      amount: 365,
+      referenceDate: DateTime(2027, 1, 1),
+    );
+    final splitPlan = repo.planDeposit(
+      date: DateTime(2027, 1, 2),
+      amountPaise: 36500,
+    );
+    await repo.applySplitDeposit(
+      allocation: splitPlan.splitOption!,
+      depositDate: DateTime(2027, 1, 2),
+    );
+
+    final vm = SavingsViewModel(
+      repository: repo,
+      reminderScheduler: _FakeReminderScheduler(),
+      nowProvider: () => DateTime(2027, 1, 2), // Day 3 is a future split day!
+    );
+    await vm.initialize();
+
+    await tester.pumpWidget(SavingsTrackerApp(viewModel: vm));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Tracker'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Covered'), findsOneWidget);
+    expect(find.text('Split'), findsNWidgets(2));
   });
 }

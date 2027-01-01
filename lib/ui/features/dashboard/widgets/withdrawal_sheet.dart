@@ -11,6 +11,7 @@ Future<void> showWithdrawalSheet({
   required BuildContext context,
   required double availableBalance,
   required double totalGoal,
+  required int totalDays,
   required Future<bool> Function({
     required double amount,
     required String reason,
@@ -30,6 +31,7 @@ Future<void> showWithdrawalSheet({
     builder: (ctx) => _WithdrawalSheetBody(
       availableBalance: availableBalance,
       totalGoal: totalGoal,
+      totalDays: totalDays,
       onConfirm: onConfirm,
     ),
   );
@@ -39,11 +41,13 @@ class _WithdrawalSheetBody extends StatefulWidget {
   const _WithdrawalSheetBody({
     required this.availableBalance,
     required this.totalGoal,
+    required this.totalDays,
     required this.onConfirm,
   });
 
   final double availableBalance;
   final double totalGoal;
+  final int totalDays;
   final Future<bool> Function({
     required double amount,
     required String reason,
@@ -163,7 +167,9 @@ class _WithdrawalSheetBodyState extends State<_WithdrawalSheetBody> {
       0.0,
       double.infinity,
     );
-    final avgPerDay = widget.totalGoal > 0 ? widget.totalGoal / 365 : 183.0;
+    final avgPerDay = widget.totalGoal > 0 && widget.totalDays > 0
+        ? widget.totalGoal / widget.totalDays
+        : 100.0;
     final equivalentDays = (amount / avgPerDay).ceil();
 
     return SingleChildScrollView(

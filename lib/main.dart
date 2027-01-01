@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'data/repositories/savings_repository.dart';
 import 'ui/core/theme/app_theme.dart';
+import 'ui/core/widgets/catch_up_summary_dialog.dart';
 import 'ui/core/widgets/reminders_sheet.dart';
 import 'ui/features/calculator/views/calculator_screen.dart';
 import 'ui/features/dashboard/views/dashboard_screen.dart';
@@ -69,15 +70,56 @@ class HomeShell extends StatefulWidget {
   State<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends State<HomeShell> {
+class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int _selectedIndex = 0;
+  bool _showingCatchUpDialog = false;
 
   static const _titles = [
     'Savings Dashboard',
-    '1–365 Savings Grid',
+    'Savings Grid',
     'Daily Tracker',
     'Savings Calculator',
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    widget.viewModel.addListener(_checkCatchUpSummary);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkCatchUpSummary());
+  }
+
+  @override
+  void dispose() {
+    widget.viewModel.removeListener(_checkCatchUpSummary);
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      widget.viewModel.runCatchUp();
+    }
+  }
+
+  void _checkCatchUpSummary() {
+    if (!mounted || _showingCatchUpDialog) return;
+    final summary = widget.viewModel.pendingCatchUpSummary;
+    if (summary == null || !summary.hadMissedDays) return;
+
+    _showingCatchUpDialog = true;
+    widget.viewModel.clearCatchUpSummary();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await showCatchUpSummaryDialog(
+        context: context,
+        result: summary,
+        tileValuesById: widget.viewModel.tileValuesById,
+      );
+      _showingCatchUpDialog = false;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -181,7 +223,7 @@ class _HomeShellState extends State<HomeShell> {
               NavigationDestination(
                 icon: Icon(Icons.grid_view_outlined),
                 selectedIcon: Icon(Icons.grid_view_rounded),
-                label: '1-365 Grid',
+                label: 'Grid',
               ),
               NavigationDestination(
                 icon: Icon(Icons.checklist_rounded),
