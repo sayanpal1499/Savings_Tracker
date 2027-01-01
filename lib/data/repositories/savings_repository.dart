@@ -2,6 +2,7 @@ import 'package:intl/intl.dart';
 
 import '../../domain/models/challenge_config.dart';
 import '../../domain/models/day_record.dart';
+import '../../domain/models/multi_plan_store.dart';
 import '../../domain/models/savings_day.dart';
 import '../../domain/models/savings_deposit.dart';
 import '../../domain/models/savings_plan.dart';
@@ -12,7 +13,7 @@ import '../../domain/models/savings_withdrawal.dart';
 import '../../domain/services/savings_allocator.dart';
 import '../services/local_storage_service.dart';
 
-/// Single source of truth for the active savings plan and its ledger.
+/// Single source of truth for all saved plans and the currently active plan.
 class SavingsRepository {
   SavingsRepository({
     SavingsStorage? storage,
@@ -23,10 +24,14 @@ class SavingsRepository {
   final SavingsStorage _storage;
   final SavingsAllocator _allocator;
 
-  late SavingsState _state;
+  late MultiPlanStore _store;
   bool _loaded = false;
 
+  SavingsState get _state => _store.activeState;
+
   SavingsState get state => _state;
+  List<SavingsState> get allPlanStates => List.unmodifiable(_store.plans);
+  String get activePlanId => _store.activePlanId;
   SavingsAllocator get allocator => _allocator;
   SavingsPlan get plan => _state.plan;
   List<SavingsTile> get tiles => List.unmodifiable(_state.tiles);
@@ -34,6 +39,14 @@ class SavingsRepository {
   List<SavingsDeposit> get deposits => List.unmodifiable(_state.deposits);
   List<SavingsWithdrawal> get withdrawals =>
       List.unmodifiable(_state.withdrawals);
+
+  Future<void> _updateActiveState(SavingsState nextState) async {
+    final updatedPlans = _store.plans
+        .map((p) => p.plan.id == _store.activePlanId ? nextState : p)
+        .toList();
+    _store = _store.copyWith(plans: updatedPlans);
+    await _storage.saveMultiPlanStore(_store);
+  }
 
   /// Legacy [ChallengeConfig] view for existing Calculator UI until Phase 4.
   ChallengeConfig get config {
@@ -103,14 +116,25 @@ class SavingsRepository {
 
   DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
 
-  /// Loads v2 state, or migrates existing v1 data once (keeping v1 keys as backup),
+  /// Loads v3 multi-plan store, or migrates v2/v1 data once (keeping old keys as backup),
   /// or initializes a fresh classic 2027 plan.
   Future<void> load({DateTime? referenceDate}) async {
     final now = _dateOnly(referenceDate ?? DateTime.now());
 
+    final existingV3 = await _storage.loadMultiPlanStore();
+    if (existingV3 != null && existingV3.plans.isNotEmpty) {
+      _store = existingV3;
+      _loaded = true;
+      return;
+    }
+
     final existingV2 = await _storage.loadStateV2();
     if (existingV2 != null) {
-      _state = existingV2;
+      _store = MultiPlanStore(
+        activePlanId: existingV2.plan.id,
+        plans: [existingV2],
+      );
+      await _storage.saveMultiPlanStore(_store);
       _loaded = true;
       return;
     }
@@ -121,13 +145,17 @@ class SavingsRepository {
     final v1Withdrawals = await _storage.loadWithdrawals();
 
     if (v1Days != null && v1Days.isNotEmpty) {
-      _state = _migrateFromV1(
+      final migrated = _migrateFromV1(
         v1Days: v1Days,
         v1Config: v1Config ?? ChallengeConfig.default2027(),
         v1Withdrawals: v1Withdrawals,
         upgradeDate: now,
       );
-      await _storage.saveStateV2(_state);
+      _store = MultiPlanStore(
+        activePlanId: migrated.plan.id,
+        plans: [migrated],
+      );
+      await _storage.saveMultiPlanStore(_store);
       _loaded = true;
       return;
     }
@@ -135,7 +163,7 @@ class SavingsRepository {
     // Fresh install: default classic 2027 plan.
     final defaultPlan = SavingsPlan.classic2027();
     final generatedTiles = _allocator.generateTilesForPlan(defaultPlan);
-    _state = SavingsState(
+    final initialState = SavingsState(
       plan: defaultPlan,
       tiles: generatedTiles,
       records: const [],
@@ -143,7 +171,11 @@ class SavingsRepository {
       withdrawals: const [],
       lastProcessedDate: now,
     );
-    await _storage.saveStateV2(_state);
+    _store = MultiPlanStore(
+      activePlanId: defaultPlan.id,
+      plans: [initialState],
+    );
+    await _storage.saveMultiPlanStore(_store);
     _loaded = true;
   }
 
@@ -260,13 +292,14 @@ class SavingsRepository {
     required DateTime depositDate,
     String note = '',
   }) async {
-    _state = _allocator.applyExact(
-      state: _state,
-      allocation: allocation,
-      depositDate: depositDate,
-      note: note,
+    await _updateActiveState(
+      _allocator.applyExact(
+        state: _state,
+        allocation: allocation,
+        depositDate: depositDate,
+        note: note,
+      ),
     );
-    await _storage.saveStateV2(_state);
   }
 
   Future<void> applySplitDeposit({
@@ -274,13 +307,14 @@ class SavingsRepository {
     required DateTime depositDate,
     String note = '',
   }) async {
-    _state = _allocator.applySplit(
-      state: _state,
-      allocation: allocation,
-      depositDate: depositDate,
-      note: note,
+    await _updateActiveState(
+      _allocator.applySplit(
+        state: _state,
+        allocation: allocation,
+        depositDate: depositDate,
+        note: note,
+      ),
     );
-    await _storage.saveStateV2(_state);
   }
 
   Future<void> applyAdditionalDeposit({
@@ -288,13 +322,14 @@ class SavingsRepository {
     required DateTime depositDate,
     String note = '',
   }) async {
-    _state = _allocator.applyAdditional(
-      state: _state,
-      allocation: allocation,
-      depositDate: depositDate,
-      note: note,
+    await _updateActiveState(
+      _allocator.applyAdditional(
+        state: _state,
+        allocation: allocation,
+        depositDate: depositDate,
+        note: note,
+      ),
     );
-    await _storage.saveStateV2(_state);
   }
 
   Future<void> applyExtraOnlyDeposit({
@@ -302,13 +337,14 @@ class SavingsRepository {
     required DateTime depositDate,
     String note = '',
   }) async {
-    _state = _allocator.applyExtraOnly(
-      state: _state,
-      amountPaise: amountPaise,
-      depositDate: depositDate,
-      note: note,
+    await _updateActiveState(
+      _allocator.applyExtraOnly(
+        state: _state,
+        amountPaise: amountPaise,
+        depositDate: depositDate,
+        note: note,
+      ),
     );
-    await _storage.saveStateV2(_state);
   }
 
   /// Logs an amount saved for [dayNumber]. Only today's date inside the plan can be logged.
@@ -412,8 +448,7 @@ class SavingsRepository {
       today: today ?? DateTime.now(),
     );
     if (result.state != _state) {
-      _state = result.state;
-      await _storage.saveStateV2(_state);
+      await _updateActiveState(result.state);
     }
     return result;
   }
@@ -425,22 +460,40 @@ class SavingsRepository {
     String note = 'Owed payback',
   }) async {
     if (amountPaise <= 0) return false;
-    _state = _allocator.payBackOwed(
-      state: _state,
-      today: today ?? DateTime.now(),
-      amountPaise: amountPaise,
-      note: note,
+    await _updateActiveState(
+      _allocator.payBackOwed(
+        state: _state,
+        today: today ?? DateTime.now(),
+        amountPaise: amountPaise,
+        note: note,
+      ),
     );
-    await _storage.saveStateV2(_state);
     return true;
   }
 
-  /// Applies a new [SavingsPlan] cleanly without silently copying old records.
+  /// Switches the active plan to [planId] without modifying any other plan's logs.
+  Future<bool> selectPlan(String planId) async {
+    final exists = _store.plans.any((p) => p.plan.id == planId);
+    if (!exists) return false;
+    _store = _store.copyWith(activePlanId: planId);
+    await _storage.saveMultiPlanStore(_store);
+    return true;
+  }
+
+  /// Adds a new [SavingsPlan] to the store and makes it active, keeping all
+  /// previous plans and their logs intact.
   Future<void> applyPlan(SavingsPlan newPlan, {DateTime? referenceDate}) async {
     final tiles = _allocator.generateTilesForPlan(newPlan);
     final actualGoal = tiles.fold<int>(0, (sum, t) => sum + t.valuePaise);
-    final normalizedPlan = newPlan.copyWith(goalPaise: actualGoal);
-    _state = SavingsState(
+    var uniqueId = newPlan.id;
+    if (_store.plans.any((p) => p.plan.id == uniqueId)) {
+      uniqueId = '${newPlan.id}_${DateTime.now().microsecondsSinceEpoch}';
+    }
+    final normalizedPlan = newPlan.copyWith(
+      id: uniqueId,
+      goalPaise: actualGoal,
+    );
+    final newState = SavingsState(
       plan: normalizedPlan,
       tiles: tiles,
       records: const [],
@@ -448,10 +501,45 @@ class SavingsRepository {
       withdrawals: const [],
       lastProcessedDate: _dateOnly(referenceDate ?? DateTime.now()),
     );
-    await _storage.saveStateV2(_state);
+    _store = _store.copyWith(
+      activePlanId: normalizedPlan.id,
+      plans: [..._store.plans, newState],
+    );
+    await _storage.saveMultiPlanStore(_store);
   }
 
-  /// Applies a classic [ChallengeConfig] cleanly (Bug 3 fix: never copies old records).
+  /// Renames an existing plan while preserving all of its logs and progress.
+  Future<bool> renamePlan(String planId, String newName) async {
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty) return false;
+    var found = false;
+    final updated = _store.plans.map((s) {
+      if (s.plan.id == planId) {
+        found = true;
+        return s.copyWith(plan: s.plan.copyWith(name: trimmed));
+      }
+      return s;
+    }).toList();
+    if (!found) return false;
+    _store = _store.copyWith(plans: updated);
+    await _storage.saveMultiPlanStore(_store);
+    return true;
+  }
+
+  /// Deletes a plan by [planId]. Returns false if it is the last remaining plan.
+  Future<bool> deletePlan(String planId) async {
+    if (_store.plans.length <= 1) return false;
+    final remaining = _store.plans.where((s) => s.plan.id != planId).toList();
+    if (remaining.length == _store.plans.length) return false;
+    final nextActive = _store.activePlanId == planId
+        ? remaining.first.plan.id
+        : _store.activePlanId;
+    _store = MultiPlanStore(activePlanId: nextActive, plans: remaining);
+    await _storage.saveMultiPlanStore(_store);
+    return true;
+  }
+
+  /// Adds a classic [ChallengeConfig] as a new plan (preserving previous plans).
   Future<void> applyConfig(
     ChallengeConfig newConfig, {
     bool resetProgress = true,
@@ -465,8 +553,8 @@ class SavingsRepository {
     final start = _dateOnly(newConfig.startDate);
     final end = start.add(const Duration(days: 364));
     final newPlan = SavingsPlan(
-      id: 'plan_${DateTime.now().millisecondsSinceEpoch}',
-      name: '365-Day Challenge',
+      id: 'plan_${DateTime.now().microsecondsSinceEpoch}',
+      name: newConfig.type.label,
       startDate: start,
       endDate: end,
       goalPaise: (newConfig.totalGoal * 100).round(),
@@ -502,10 +590,9 @@ class SavingsRepository {
       category: category,
       date: date ?? DateTime.now(),
     );
-    _state = _state.copyWith(
-      withdrawals: [withdrawal, ..._state.withdrawals],
+    await _updateActiveState(
+      _state.copyWith(withdrawals: [withdrawal, ..._state.withdrawals]),
     );
-    await _storage.saveStateV2(_state);
     return true;
   }
 
@@ -514,9 +601,19 @@ class SavingsRepository {
   Future<void> saveRemindersEnabled(bool enabled) =>
       _storage.saveRemindersEnabled(enabled);
 
-  /// Resets all records, deposits, and withdrawals for the current plan back to ₹0.
+  /// Resets all records, deposits, and withdrawals for the active plan back to ₹0.
   Future<void> resetAll({DateTime? referenceDate}) async {
-    await applyPlan(_state.plan, referenceDate: referenceDate);
+    final tiles = _allocator.generateTilesForPlan(_state.plan);
+    await _updateActiveState(
+      SavingsState(
+        plan: _state.plan,
+        tiles: tiles,
+        records: const [],
+        deposits: const [],
+        withdrawals: const [],
+        lastProcessedDate: _dateOnly(referenceDate ?? DateTime.now()),
+      ),
+    );
   }
 
   /// Computes dashboard totals, streaks, cumulative series, and monthly summaries.

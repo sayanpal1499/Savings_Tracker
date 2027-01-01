@@ -6,6 +6,7 @@ import '../../../../domain/models/challenge_config.dart';
 import '../../../../domain/models/day_record.dart';
 import '../../../../domain/models/savings_day.dart';
 import '../../../../domain/models/savings_plan.dart';
+import '../../../../domain/models/savings_state.dart';
 import '../../../../domain/models/savings_summary.dart';
 import '../../../../domain/models/savings_tile.dart';
 import '../../../../domain/models/savings_withdrawal.dart';
@@ -34,6 +35,8 @@ class SavingsViewModel extends ChangeNotifier {
   CatchUpResult? get pendingCatchUpSummary => _pendingCatchUpSummary;
 
   SavingsPlan get plan => _repository.plan;
+  List<SavingsState> get allPlans => _repository.allPlanStates;
+  String get activePlanId => _repository.activePlanId;
   List<SavingsTile> get tiles => _repository.tiles;
   List<DayRecord> get records => _repository.records;
   SavingsAllocator get allocator => _repository.allocator;
@@ -268,7 +271,38 @@ class SavingsViewModel extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// Applies a custom or classic [SavingsPlan], starting clean and re-syncing reminders.
+  /// Switches the active plan (updating Dashboard, Grid, and Tracker).
+  Future<void> selectPlan(String planId) async {
+    final ok = await _repository.selectPlan(planId);
+    if (!ok) return;
+    final catchUp = await _repository.runCatchUp(today: todayDate);
+    if (catchUp.hadMissedDays) {
+      _pendingCatchUpSummary = catchUp;
+    }
+    _recompute();
+    await _syncReminders();
+    notifyListeners();
+  }
+
+  /// Renames an existing plan without losing any logs.
+  Future<bool> renamePlan(String planId, String newName) async {
+    final ok = await _repository.renamePlan(planId, newName);
+    if (!ok) return false;
+    notifyListeners();
+    return true;
+  }
+
+  /// Deletes a plan (prevented if it is the only plan left).
+  Future<bool> deletePlan(String planId) async {
+    final ok = await _repository.deletePlan(planId);
+    if (!ok) return false;
+    _recompute();
+    await _syncReminders();
+    notifyListeners();
+    return true;
+  }
+
+  /// Adds a custom or classic [SavingsPlan] and selects it, preserving existing plans.
   Future<void> applyCustomPlan(SavingsPlan newPlan) async {
     await _repository.applyPlan(newPlan, referenceDate: todayDate);
     _recompute();

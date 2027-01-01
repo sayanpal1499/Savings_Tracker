@@ -7,6 +7,7 @@ import '../../../core/widgets/motion_primitives.dart';
 import '../../savings/view_models/savings_view_model.dart';
 import '../widgets/monthly_breakdown_card.dart';
 import '../widgets/pay_back_sheet.dart';
+import '../widgets/plan_selector_card.dart';
 import '../widgets/savings_heatmap_card.dart';
 import '../widgets/today_savings_panel.dart';
 import '../widgets/withdrawal_sheet.dart';
@@ -19,10 +20,12 @@ class DashboardScreen extends StatelessWidget {
     super.key,
     required this.viewModel,
     required this.onNavigateToGrid,
+    required this.onNavigateToCalculator,
   });
 
   final SavingsViewModel viewModel;
   final VoidCallback onNavigateToGrid;
+  final VoidCallback onNavigateToCalculator;
 
   void _openWithdrawalSheet(BuildContext context) {
     final stats = viewModel.stats;
@@ -52,6 +55,18 @@ class DashboardScreen extends StatelessWidget {
       children: [
         StaggeredEntrance(
           index: 0,
+          child: PlanSelectorCard(
+            plans: viewModel.allPlans,
+            activePlanId: viewModel.activePlanId,
+            onSelectPlan: viewModel.selectPlan,
+            onRenamePlan: viewModel.renamePlan,
+            onDeletePlan: viewModel.deletePlan,
+            onAddPlanTap: onNavigateToCalculator,
+          ),
+        ),
+        const SizedBox(height: 16),
+        StaggeredEntrance(
+          index: 1,
           child: _HeroSummaryCard(
             totalSaved: stats.totalSaved,
             baseGoalPaise: viewModel.baseGoalPaise,

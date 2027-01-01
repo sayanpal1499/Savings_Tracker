@@ -4,18 +4,29 @@ import 'package:savings_tracker/data/repositories/savings_repository.dart';
 import 'package:savings_tracker/data/services/local_storage_service.dart';
 import 'package:savings_tracker/data/services/notification_service.dart';
 import 'package:savings_tracker/domain/models/challenge_config.dart';
+import 'package:savings_tracker/domain/models/multi_plan_store.dart';
 import 'package:savings_tracker/domain/models/savings_day.dart';
+import 'package:savings_tracker/domain/models/savings_plan.dart';
 import 'package:savings_tracker/domain/models/savings_state.dart';
 import 'package:savings_tracker/domain/models/savings_withdrawal.dart';
 import 'package:savings_tracker/main.dart';
 import 'package:savings_tracker/ui/features/savings/view_models/savings_view_model.dart';
 
 class _InMemoryStorage implements SavingsStorage {
+  MultiPlanStore? _multiV3;
   SavingsState? _stateV2;
   List<SavingsDay>? _days;
   ChallengeConfig? _config;
   List<SavingsWithdrawal> _withdrawals = [];
   bool _remindersEnabled = true;
+
+  @override
+  Future<MultiPlanStore?> loadMultiPlanStore() async => _multiV3;
+
+  @override
+  Future<void> saveMultiPlanStore(MultiPlanStore store) async {
+    _multiV3 = store;
+  }
 
   @override
   Future<SavingsState?> loadStateV2() async => _stateV2;
@@ -111,7 +122,6 @@ void main() {
     await tester.pumpAndSettle();
 
     // Initial state on Dashboard
-    expect(find.text('How much did you save today?'), findsOneWidget);
     expect(find.byKey(const Key('hero_total_saved')), findsOneWidget);
     expect(
       find.descendant(
@@ -121,6 +131,11 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('0 / 365'), findsOneWidget);
+
+    // Scroll down to Today's Savings Panel
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(find.text('How much did you save today?'), findsOneWidget);
 
     // Log ₹150 today via the interactive panel (opens preview confirmation dialog)
     await tester.enterText(find.byKey(const Key('today_amount_field')), '150');
@@ -466,6 +481,9 @@ void main() {
     await tester.pumpWidget(SavingsTrackerApp(viewModel: vm));
     await tester.pumpAndSettle();
 
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+
     await tester.enterText(find.byKey(const Key('today_amount_field')), '365');
     final logBtn = find.byKey(const Key('log_today_savings_btn'));
     await tester.ensureVisible(logBtn);
@@ -585,8 +603,8 @@ void main() {
     await tester.tap(applyBtn);
     await tester.pumpAndSettle();
 
-    // Confirmation dialog appears before switching plans
-    expect(find.text('Switch Savings Plan?'), findsOneWidget);
+    // Confirmation dialog appears before creating new plan
+    expect(find.text('Add New Savings Plan?'), findsOneWidget);
     await tester.tap(find.byKey(const Key('confirm_switch_plan_btn')));
     await tester.pumpAndSettle();
 
@@ -594,6 +612,7 @@ void main() {
     expect(vm.plan.goalPaise, 1000000);
     expect(vm.tiles.length, vm.plan.totalDays);
     expect(vm.tiles.length, isNot(365));
+    expect(vm.allPlans.length, 2); // Previous plan preserved!
   });
 
   testWidgets('Future split day shows Covered badge in Tracker', (
@@ -630,5 +649,67 @@ void main() {
 
     expect(find.text('Covered'), findsOneWidget);
     expect(find.text('Split'), findsNWidgets(2));
+  });
+
+  testWidgets('Multi-plan selector switches plans without losing logs and supports rename/delete', (
+    WidgetTester tester,
+  ) async {
+    final repo = SavingsRepository(storage: _InMemoryStorage());
+    final vm = SavingsViewModel(
+      repository: repo,
+      reminderScheduler: _FakeReminderScheduler(),
+      nowProvider: () => DateTime(2027, 1, 1),
+    );
+    await vm.initialize();
+
+    final firstPlanId = vm.activePlanId;
+    await vm.logTodaySavings(100);
+    expect(vm.stats.totalSaved, 100);
+
+    // Add a second plan (365 to 1 Descending)
+    await vm.applyCustomPlan(
+      SavingsPlan(
+        id: 'second_plan',
+        name: '365 to 1 Challenge',
+        startDate: DateTime(2027, 1, 1),
+        endDate: DateTime(2027, 12, 31),
+        goalPaise: 6679500,
+        style: PlanStyle.descending,
+      ),
+    );
+    expect(vm.allPlans.length, 2);
+    expect(vm.stats.totalSaved, 0);
+
+    await tester.pumpWidget(SavingsTrackerApp(viewModel: vm));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Savings Plans (2)'), findsOneWidget);
+
+    // Switch back to Plan 1 via radio button -> Plan 1's ₹100 log is intact!
+    await tester.tap(find.byKey(Key('plan_radio_$firstPlanId')));
+    await tester.pumpAndSettle();
+    expect(vm.activePlanId, firstPlanId);
+    expect(vm.stats.totalSaved, 100);
+
+    // Rename Plan 2
+    await tester.tap(find.byKey(const Key('edit_plan_second_plan')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('rename_plan_field')),
+      'Emergency Fund',
+    );
+    await tester.tap(find.byKey(const Key('confirm_rename_plan_btn')));
+    await tester.pumpAndSettle();
+    expect(find.text('Emergency Fund'), findsOneWidget);
+
+    // Delete Plan 2
+    await tester.tap(find.byKey(const Key('delete_plan_second_plan')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('confirm_delete_plan_btn')));
+    await tester.pumpAndSettle();
+
+    expect(vm.allPlans.length, 1);
+    expect(vm.activePlanId, firstPlanId);
+    expect(vm.stats.totalSaved, 100);
   });
 }

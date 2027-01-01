@@ -4,6 +4,7 @@ import 'package:savings_tracker/data/services/local_storage_service.dart';
 import 'package:savings_tracker/data/services/notification_service.dart';
 import 'package:savings_tracker/domain/models/challenge_config.dart';
 import 'package:savings_tracker/domain/models/day_record.dart';
+import 'package:savings_tracker/domain/models/multi_plan_store.dart';
 import 'package:savings_tracker/domain/models/savings_day.dart';
 import 'package:savings_tracker/domain/models/savings_plan.dart';
 import 'package:savings_tracker/domain/models/savings_state.dart';
@@ -12,11 +13,19 @@ import 'package:savings_tracker/domain/services/savings_allocator.dart';
 import 'package:savings_tracker/ui/features/savings/view_models/savings_view_model.dart';
 
 class _TestStorage implements SavingsStorage {
+  MultiPlanStore? _multiV3;
   SavingsState? _stateV2;
   List<SavingsDay>? _days;
   ChallengeConfig? _config;
   List<SavingsWithdrawal> _withdrawals = [];
   bool _remindersEnabled = true;
+
+  @override
+  Future<MultiPlanStore?> loadMultiPlanStore() async => _multiV3;
+
+  @override
+  Future<void> saveMultiPlanStore(MultiPlanStore store) async =>
+      _multiV3 = store;
 
   @override
   Future<SavingsState?> loadStateV2() async => _stateV2;

@@ -203,6 +203,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         viewModel: vm,
                         onNavigateToGrid: () =>
                             setState(() => _selectedIndex = 1),
+                        onNavigateToCalculator: () =>
+                            setState(() => _selectedIndex = 3),
                       ),
                       1 => GridScreen(viewModel: vm),
                       2 => DailyTrackerScreen(viewModel: vm),

@@ -107,13 +107,13 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
     }
   }
 
-  Future<bool> _confirmSwitchPlan(String planTitle) async {
+  Future<bool> _confirmAddPlan(String planTitle) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Switch Savings Plan?'),
+        title: const Text('Add New Savings Plan?'),
         content: Text(
-          'Switching to "$planTitle" will start a fresh plan and clear current records. Old records will not be copied.',
+          'Create and activate "$planTitle"? Your existing plans and their saved logs will remain untouched.',
         ),
         actions: [
           TextButton(
@@ -123,7 +123,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
           ElevatedButton(
             key: const Key('confirm_switch_plan_btn'),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Switch Plan'),
+            child: const Text('Create Plan'),
           ),
         ],
       ),
@@ -147,12 +147,12 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
       return;
     }
 
-    if (!await _confirmSwitchPlan(preview.name)) return;
+    if (!await _confirmAddPlan(preview.name)) return;
     await widget.viewModel.applyCustomPlan(preview);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Activated "${preview.name}" ($n days)!'),
+        content: Text('Created "${preview.name}" ($n days)!'),
         backgroundColor: p.accent,
         behavior: SnackBarBehavior.floating,
       ),
@@ -161,12 +161,12 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
 
   Future<void> _applyClassicPlan() async {
     final p = context.palette;
-    if (!await _confirmSwitchPlan('Classic 365-Day Challenge')) return;
+    if (!await _confirmAddPlan(_classicPreviewConfig.type.label)) return;
     await widget.viewModel.applyChallengeConfig(_classicPreviewConfig);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: const Text('Updated classic 365-day savings challenge plan!'),
+        content: Text('Created "${_classicPreviewConfig.type.label}" plan!'),
         backgroundColor: p.accent,
         behavior: SnackBarBehavior.floating,
       ),
