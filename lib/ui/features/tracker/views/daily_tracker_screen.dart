@@ -147,20 +147,13 @@ class _DailyTrackerScreenState extends State<DailyTrackerScreen> {
                           showDayDetailSheet(
                             context: context,
                             day: day,
-                            isReadOnly: locked,
+                            isReadOnly: true,
                             onSave:
                                 ({
                                   required savedAmount,
                                   required isSaved,
                                   required note,
-                                }) async {
-                                  await widget.viewModel.updateDay(
-                                    day.dayNumber,
-                                    savedAmount: savedAmount,
-                                    isSaved: isSaved,
-                                    note: note,
-                                  );
-                                },
+                                }) async {},
                           );
                         },
                         child: AnimatedContainer(
@@ -180,34 +173,24 @@ class _DailyTrackerScreenState extends State<DailyTrackerScreen> {
                           ),
                           child: Row(
                             children: [
-                              if (locked)
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                  ),
-                                  child: Icon(
-                                    day.isSaved
-                                        ? Icons.lock_rounded
-                                        : Icons.lock_outline_rounded,
-                                    size: 20,
-                                    color: day.isSaved
-                                        ? p.accentBright
-                                        : p.textSecondary,
-                                  ),
-                                )
-                              else
-                                Checkbox(
-                                  value: day.isSaved,
-                                  activeColor: p.accent,
-                                  checkColor: p.isDark
-                                      ? const Color(0xFF041411)
-                                      : Colors.white,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(5),
-                                  ),
-                                  onChanged: (_) =>
-                                      widget.viewModel.toggleDay(day.dayNumber),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
                                 ),
+                                child: Icon(
+                                  day.isSaved
+                                      ? Icons.check_circle_rounded
+                                      : (locked
+                                            ? Icons.lock_outline_rounded
+                                            : Icons.radio_button_unchecked_rounded),
+                                  size: 22,
+                                  color: day.isSaved
+                                      ? p.accentBright
+                                      : (isToday
+                                            ? p.accent
+                                            : p.textSecondary),
+                                ),
+                              ),
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,

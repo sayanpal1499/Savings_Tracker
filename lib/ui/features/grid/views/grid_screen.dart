@@ -74,7 +74,7 @@ class _GridScreenState extends State<GridScreen> {
               ),
               const SizedBox(height: 4),
               Text(
-                'Tap a tile to toggle saved • Long-press to edit amount or note',
+                'View-only 1–365 board • Tap any tile to inspect details',
                 style: TextStyle(fontSize: 12, color: p.textSecondary),
               ),
               const SizedBox(height: 10),
@@ -129,40 +129,16 @@ class _GridScreenState extends State<GridScreen> {
                       day: day,
                       locked: locked,
                       onTap: () {
-                        if (locked) {
-                          showDayDetailSheet(
-                            context: context,
-                            day: day,
-                            isReadOnly: true,
-                            onSave:
-                                ({
-                                  required savedAmount,
-                                  required isSaved,
-                                  required note,
-                                }) async {},
-                          );
-                        } else {
-                          widget.viewModel.toggleDay(day.dayNumber);
-                        }
-                      },
-                      onLongPress: () {
                         showDayDetailSheet(
                           context: context,
                           day: day,
-                          isReadOnly: locked,
+                          isReadOnly: true,
                           onSave:
                               ({
                                 required savedAmount,
                                 required isSaved,
                                 required note,
-                              }) async {
-                                await widget.viewModel.updateDay(
-                                  day.dayNumber,
-                                  savedAmount: savedAmount,
-                                  isSaved: isSaved,
-                                  note: note,
-                                );
-                              },
+                              }) async {},
                         );
                       },
                     );
@@ -209,13 +185,11 @@ class _GridTile extends StatelessWidget {
     required this.day,
     required this.locked,
     required this.onTap,
-    required this.onLongPress,
   });
 
   final SavingsDay day;
   final bool locked;
   final VoidCallback onTap;
-  final VoidCallback onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -225,7 +199,6 @@ class _GridTile extends StatelessWidget {
 
     return BouncyTapScale(
       onTap: onTap,
-      onLongPress: onLongPress,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 220),
         curve: Curves.easeOutCubic,

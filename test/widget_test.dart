@@ -194,7 +194,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text('Locked — only today\'s savings record can be edited.'),
+      find.text('View-only record — log today\'s savings from the Dashboard.'),
       findsOneWidget,
     );
     expect(find.text('Close'), findsOneWidget);
@@ -208,10 +208,55 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text('Locked — only today\'s savings record can be edited.'),
+      find.text('View-only record — log today\'s savings from the Dashboard.'),
       findsOneWidget,
     );
     expect(find.text('Close'), findsOneWidget);
+  });
+
+  testWidgets('Tapping today in Grid or Tracker does not reset saved amount', (
+    WidgetTester tester,
+  ) async {
+    final repo = SavingsRepository(storage: _InMemoryStorage());
+    final vm = SavingsViewModel(
+      repository: repo,
+      reminderScheduler: _FakeReminderScheduler(),
+      nowProvider: () => DateTime(2027, 1, 1),
+    );
+    await vm.initialize();
+    await vm.logTodaySavings(150);
+
+    await tester.pumpWidget(SavingsTrackerApp(viewModel: vm));
+    await tester.pumpAndSettle();
+
+    // Tap today's tile in 1-365 Grid
+    await tester.tap(find.text('1-365 Grid'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('D1'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('View-only record — log today\'s savings from the Dashboard.'),
+      findsOneWidget,
+    );
+    expect(vm.todayDay.isSaved, isTrue);
+    expect(vm.todayDay.savedAmount, 150);
+
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    // Tap today's row in Daily Tracker
+    await tester.tap(find.text('Tracker'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Day 1'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('View-only record — log today\'s savings from the Dashboard.'),
+      findsOneWidget,
+    );
+    expect(vm.todayDay.isSaved, isTrue);
+    expect(vm.todayDay.savedAmount, 150);
   });
 
   test('Withdrawing from savings updates net balance and records reason', () async {

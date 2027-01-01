@@ -162,7 +162,7 @@ class _DayDetailSheetBodyState extends State<_DayDetailSheetBody> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Locked — only today\'s savings record can be edited.',
+                      'View-only record — log today\'s savings from the Dashboard.',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,

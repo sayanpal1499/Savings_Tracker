@@ -73,20 +73,13 @@ class DashboardScreen extends StatelessWidget {
               showDayDetailSheet(
                 context: context,
                 day: day,
-                isReadOnly: viewModel.isDayLocked(day),
+                isReadOnly: true,
                 onSave:
                     ({
                       required savedAmount,
                       required isSaved,
                       required note,
-                    }) async {
-                      await viewModel.updateDay(
-                        day.dayNumber,
-                        savedAmount: savedAmount,
-                        isSaved: isSaved,
-                        note: note,
-                      );
-                    },
+                    }) async {},
               );
             },
           ),
