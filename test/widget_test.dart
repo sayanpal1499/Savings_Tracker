@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:savings_tracker/data/repositories/savings_repository.dart';
 import 'package:savings_tracker/data/services/local_storage_service.dart';
+import 'package:savings_tracker/data/services/notification_service.dart';
 import 'package:savings_tracker/domain/models/challenge_config.dart';
 import 'package:savings_tracker/domain/models/savings_day.dart';
 import 'package:savings_tracker/domain/models/savings_withdrawal.dart';
@@ -12,6 +13,7 @@ class _InMemoryStorage implements SavingsStorage {
   List<SavingsDay>? _days;
   ChallengeConfig? _config;
   List<SavingsWithdrawal> _withdrawals = [];
+  bool _remindersEnabled = true;
 
   @override
   Future<ChallengeConfig?> loadConfig() async => _config;
@@ -37,6 +39,38 @@ class _InMemoryStorage implements SavingsStorage {
   Future<void> saveWithdrawals(List<SavingsWithdrawal> withdrawals) async {
     _withdrawals = List.of(withdrawals);
   }
+
+  @override
+  Future<bool> loadRemindersEnabled() async => _remindersEnabled;
+
+  @override
+  Future<void> saveRemindersEnabled(bool enabled) async {
+    _remindersEnabled = enabled;
+  }
+}
+
+class _FakeReminderScheduler implements SavingsReminderScheduler {
+  bool? lastTodaySaved;
+  bool lastEnabled = true;
+  int syncCount = 0;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<void> sendTestNotification() async {}
+
+  @override
+  Future<void> syncHourlyReminders({
+    required SavingsDay todayDay,
+    required SavingsDay? tomorrowDay,
+    required bool enabled,
+    DateTime? nowOverride,
+  }) async {
+    syncCount++;
+    lastTodaySaved = todayDay.isSaved;
+    lastEnabled = enabled;
+  }
 }
 
 void main() {
@@ -60,6 +94,7 @@ void main() {
     final repo = SavingsRepository(storage: _InMemoryStorage());
     final vm = SavingsViewModel(
       repository: repo,
+      reminderScheduler: _FakeReminderScheduler(),
       nowProvider: () => DateTime(2027, 1, 1),
     );
     await vm.initialize();
@@ -143,6 +178,7 @@ void main() {
     final repo = SavingsRepository(storage: _InMemoryStorage());
     final vm = SavingsViewModel(
       repository: repo,
+      reminderScheduler: _FakeReminderScheduler(),
       nowProvider: () => DateTime(2027, 1, 3), // Day 3 is today
     );
     await vm.initialize();
@@ -221,6 +257,7 @@ void main() {
     final repo = SavingsRepository(storage: _InMemoryStorage());
     final vm = SavingsViewModel(
       repository: repo,
+      reminderScheduler: _FakeReminderScheduler(),
       nowProvider: () => DateTime(2027, 1, 1),
     );
     await vm.initialize();
@@ -251,5 +288,52 @@ void main() {
 
     expect(vm.stats.totalSaved, 300);
     expect(vm.stats.totalWithdrawn, 200);
+  });
+
+  testWidgets('Hourly reminders pause for today once savings are logged', (
+    WidgetTester tester,
+  ) async {
+    final scheduler = _FakeReminderScheduler();
+    final repo = SavingsRepository(storage: _InMemoryStorage());
+    final vm = SavingsViewModel(
+      repository: repo,
+      reminderScheduler: scheduler,
+      nowProvider: () => DateTime(2027, 1, 1, 10, 0),
+    );
+    await vm.initialize();
+
+    expect(vm.isTodayReminderPaused, isFalse);
+    expect(scheduler.lastTodaySaved, isFalse);
+
+    await tester.pumpWidget(SavingsTrackerApp(viewModel: vm));
+    await tester.pumpAndSettle();
+
+    // Open reminders sheet before logging
+    await tester.tap(find.byKey(const Key('reminders_bell_btn')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Active — you\'ll be reminded every hour until you log today\'s savings.',
+      ),
+      findsOneWidget,
+    );
+    Navigator.of(tester.element(find.text('Hourly Savings Reminders'))).pop();
+    await tester.pumpAndSettle();
+
+    // Log today's savings -> reminders pause for today
+    await vm.completeTodayTarget();
+    await tester.pumpAndSettle();
+
+    expect(vm.isTodayReminderPaused, isTrue);
+    expect(scheduler.lastTodaySaved, isTrue);
+
+    await tester.tap(find.byKey(const Key('reminders_bell_btn')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Paused for today — you\'ve already logged today\'s savings! Reminders resume tomorrow.',
+      ),
+      findsOneWidget,
+    );
   });
 }

@@ -14,6 +14,8 @@ abstract class SavingsStorage {
   Future<void> saveConfig(ChallengeConfig config);
   Future<List<SavingsWithdrawal>> loadWithdrawals();
   Future<void> saveWithdrawals(List<SavingsWithdrawal> withdrawals);
+  Future<bool> loadRemindersEnabled();
+  Future<void> saveRemindersEnabled(bool enabled);
 }
 
 /// [SavingsStorage] backed by `SharedPreferences`.
@@ -21,6 +23,7 @@ class LocalStorageService implements SavingsStorage {
   static const _daysKey = 'savings_tracker_days_v1';
   static const _configKey = 'savings_tracker_config_v1';
   static const _withdrawalsKey = 'savings_tracker_withdrawals_v1';
+  static const _remindersEnabledKey = 'savings_tracker_reminders_enabled_v1';
 
   @override
   Future<List<SavingsDay>?> loadDays() async {
@@ -74,5 +77,17 @@ class LocalStorageService implements SavingsStorage {
     final prefs = await SharedPreferences.getInstance();
     final encoded = jsonEncode(withdrawals.map((w) => w.toJson()).toList());
     await prefs.setString(_withdrawalsKey, encoded);
+  }
+
+  @override
+  Future<bool> loadRemindersEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_remindersEnabledKey) ?? true;
+  }
+
+  @override
+  Future<void> saveRemindersEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_remindersEnabledKey, enabled);
   }
 }

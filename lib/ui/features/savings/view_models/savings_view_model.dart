@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../data/repositories/savings_repository.dart';
+import '../../../../data/services/notification_service.dart';
 import '../../../../domain/models/challenge_config.dart';
 import '../../../../domain/models/savings_day.dart';
 import '../../../../domain/models/savings_summary.dart';
@@ -10,12 +11,19 @@ import '../../../../domain/models/savings_withdrawal.dart';
 class SavingsViewModel extends ChangeNotifier {
   SavingsViewModel({
     required SavingsRepository repository,
+    SavingsReminderScheduler? reminderScheduler,
     DateTime? Function()? nowProvider,
   }) : _repository = repository,
+       _reminderScheduler = reminderScheduler ?? NotificationService(),
        _nowProvider = nowProvider ?? DateTime.now;
 
   final SavingsRepository _repository;
+  final SavingsReminderScheduler _reminderScheduler;
   final DateTime? Function() _nowProvider;
+
+  bool _remindersEnabled = true;
+  bool get remindersEnabled => _remindersEnabled;
+  bool get isTodayReminderPaused => todayDay.isSaved;
 
   bool _isLoading = true;
   bool get isLoading => _isLoading;
@@ -43,7 +51,10 @@ class SavingsViewModel extends ChangeNotifier {
 
     try {
       await _repository.load();
+      _remindersEnabled = await _repository.loadRemindersEnabled();
+      await _reminderScheduler.init();
       _recompute();
+      await _syncReminders();
     } catch (e) {
       _error = 'Failed to load savings data: $e';
     } finally {
@@ -51,6 +62,28 @@ class SavingsViewModel extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  Future<void> _syncReminders() async {
+    final today = todayDay;
+    final tomorrowIndex = today.dayNumber; // 1-based dayNumber == next 0-based index
+    final tomorrow = tomorrowIndex < days.length ? days[tomorrowIndex] : null;
+    await _reminderScheduler.syncHourlyReminders(
+      todayDay: today,
+      tomorrowDay: tomorrow,
+      enabled: _remindersEnabled,
+      nowOverride: todayDate,
+    );
+  }
+
+  Future<void> setRemindersEnabled(bool enabled) async {
+    _remindersEnabled = enabled;
+    await _repository.saveRemindersEnabled(enabled);
+    await _syncReminders();
+    notifyListeners();
+  }
+
+  Future<void> sendTestNotification() =>
+      _reminderScheduler.sendTestNotification();
 
   void _recompute() {
     _stats = _repository.computeStats(referenceDate: todayDate);
@@ -71,6 +104,7 @@ class SavingsViewModel extends ChangeNotifier {
       referenceDate: todayDate,
     );
     _recompute();
+    await _syncReminders();
     notifyListeners();
   }
 
@@ -84,6 +118,7 @@ class SavingsViewModel extends ChangeNotifier {
       referenceDate: todayDate,
     );
     _recompute();
+    await _syncReminders();
     notifyListeners();
   }
 
@@ -95,6 +130,7 @@ class SavingsViewModel extends ChangeNotifier {
     );
     if (!changed) return;
     _recompute();
+    await _syncReminders();
     notifyListeners();
   }
 
@@ -114,6 +150,7 @@ class SavingsViewModel extends ChangeNotifier {
     );
     if (!changed) return;
     _recompute();
+    await _syncReminders();
     notifyListeners();
   }
 
@@ -149,6 +186,7 @@ class SavingsViewModel extends ChangeNotifier {
   Future<void> resetAll() async {
     await _repository.resetAll();
     _recompute();
+    await _syncReminders();
     notifyListeners();
   }
 }

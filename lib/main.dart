@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'data/repositories/savings_repository.dart';
 import 'ui/core/theme/app_theme.dart';
+import 'ui/core/widgets/reminders_sheet.dart';
 import 'ui/features/calculator/views/calculator_screen.dart';
 import 'ui/features/dashboard/views/dashboard_screen.dart';
 import 'ui/features/grid/views/grid_screen.dart';
@@ -99,6 +100,30 @@ class _HomeShellState extends State<HomeShell> {
               ),
             ),
             actions: [
+              IconButton(
+                key: const Key('reminders_bell_btn'),
+                tooltip: vm.remindersEnabled
+                    ? (vm.isTodayReminderPaused
+                          ? 'Reminders paused for today'
+                          : 'Hourly reminders active')
+                    : 'Reminders off',
+                onPressed: () => showRemindersSheet(
+                  context: context,
+                  viewModel: vm,
+                ),
+                icon: Icon(
+                  !vm.remindersEnabled
+                      ? Icons.notifications_off_outlined
+                      : (vm.isTodayReminderPaused
+                            ? Icons.notifications_paused_rounded
+                            : Icons.notifications_active_rounded),
+                  color: !vm.remindersEnabled
+                      ? p.textSecondary
+                      : (vm.isTodayReminderPaused
+                            ? p.accentBright
+                            : const Color(0xFFF59E0B)),
+                ),
+              ),
               IconButton(
                 tooltip: isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode',
                 onPressed: widget.onToggleTheme,

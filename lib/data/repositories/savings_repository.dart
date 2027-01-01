@@ -190,6 +190,11 @@ class SavingsRepository {
     return true;
   }
 
+  Future<bool> loadRemindersEnabled() => _storage.loadRemindersEnabled();
+
+  Future<void> saveRemindersEnabled(bool enabled) =>
+      _storage.saveRemindersEnabled(enabled);
+
   /// Resets all 365 days and withdrawals back to ₹0.
   Future<void> resetAll() async {
     _days = _generateDays(_config);
