@@ -31,12 +31,40 @@ class SavingsRepository {
     final savedDays = await _storage.loadDays();
     if (savedDays != null && savedDays.length == 365) {
       _days = savedDays;
+      if (_reconcileTargets()) {
+        await _storage.saveDays(_days);
+      }
     } else {
       _days = _generateDays(_config);
       await _storage.saveDays(_days);
     }
 
     _withdrawals = await _storage.loadWithdrawals();
+  }
+
+  /// Ensures any already-saved day whose savedAmount matches an unsaved future
+  /// day's target swaps targets so no duplicate target remains in the 1–365 grid.
+  bool _reconcileTargets() {
+    var changed = false;
+    for (var i = 0; i < _days.length; i++) {
+      final day = _days[i];
+      if (!day.isSaved || day.savedAmount <= 0) continue;
+      if (day.savedAmount == day.targetAmount) continue;
+
+      final matchIndex = _days.indexWhere(
+        (d) =>
+            d.dayNumber > day.dayNumber &&
+            !d.isSaved &&
+            d.targetAmount == day.savedAmount,
+      );
+      if (matchIndex != -1) {
+        final matched = _days[matchIndex];
+        _days[matchIndex] = matched.copyWith(targetAmount: day.targetAmount);
+        _days[i] = day.copyWith(targetAmount: matched.targetAmount);
+        changed = true;
+      }
+    }
+    return changed;
   }
 
   List<SavingsDay> _generateDays(ChallengeConfig config) {

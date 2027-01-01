@@ -402,4 +402,28 @@ void main() {
     expect(stats.totalGoal, 66795);
     expect(stats.totalSaved, 365);
   });
+
+  test('Existing saved day with mismatched target reconciles on load', () async {
+    final storage = _InMemoryStorage();
+    final initialDays = List<SavingsDay>.generate(365, (i) {
+      final dayNum = i + 1;
+      return SavingsDay(
+        dayNumber: dayNum,
+        date: DateTime(2027, 1, 1).add(Duration(days: i)),
+        targetAmount: dayNum.toDouble(),
+        savedAmount: dayNum == 1 ? 365 : 0,
+        isSaved: dayNum == 1,
+      );
+    });
+    await storage.saveDays(initialDays);
+
+    final repo = SavingsRepository(storage: storage);
+    await repo.load();
+
+    // D1 target becomes 365, D365 target becomes 1
+    expect(repo.days[0].targetAmount, 365);
+    expect(repo.days[0].savedAmount, 365);
+    expect(repo.days[364].targetAmount, 1);
+    expect(repo.days[364].isSaved, isFalse);
+  });
 }
