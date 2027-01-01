@@ -102,7 +102,7 @@ void main() {
     expect(find.text('Goal Savings Calculator'), findsOneWidget);
   });
 
-  test('Past days are locked and uneditable in repository', () async {
+  test('Past and upcoming days are locked; only today is editable', () async {
     final repo = SavingsRepository(storage: _InMemoryStorage());
     await repo.load();
 
@@ -123,20 +123,27 @@ void main() {
     expect(repo.days[1].isSaved, isFalse);
     expect(repo.days[2].isSaved, isFalse);
 
-    // Today (Day 5) and future (Day 6) remain editable
+    // Upcoming days (Day 6+) are also locked
+    expect(await repo.toggleDay(6, referenceDate: today), isFalse);
+    expect(
+      await repo.logSavings(dayNumber: 10, amount: 50, referenceDate: today),
+      isFalse,
+    );
+    expect(repo.days[5].isSaved, isFalse);
+    expect(repo.days[9].isSaved, isFalse);
+
+    // Only Today (Day 5) is editable
     expect(await repo.toggleDay(5, referenceDate: today), isTrue);
     expect(repo.days[4].isSaved, isTrue);
-    expect(await repo.toggleDay(6, referenceDate: today), isTrue);
-    expect(repo.days[5].isSaved, isTrue);
   });
 
-  testWidgets('Tapping a past day in Tracker opens read-only locked sheet', (
+  testWidgets('Tapping a past or upcoming day in Tracker opens locked sheet', (
     WidgetTester tester,
   ) async {
     final repo = SavingsRepository(storage: _InMemoryStorage());
     final vm = SavingsViewModel(
       repository: repo,
-      nowProvider: () => DateTime(2027, 1, 3), // Day 3 is today; Days 1-2 past
+      nowProvider: () => DateTime(2027, 1, 3), // Day 3 is today
     );
     await vm.initialize();
 
@@ -151,11 +158,24 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.text('Locked (Past Day) — past records cannot be edited.'),
+      find.text('Locked — only today\'s savings record can be edited.'),
       findsOneWidget,
     );
     expect(find.text('Close'), findsOneWidget);
     expect(find.text('Save Changes'), findsNothing);
+
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    // Tap Day 4 (upcoming day)
+    await tester.tap(find.text('Day 4'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Locked — only today\'s savings record can be edited.'),
+      findsOneWidget,
+    );
+    expect(find.text('Close'), findsOneWidget);
   });
 
   test('Withdrawing from savings updates net balance and records reason', () async {

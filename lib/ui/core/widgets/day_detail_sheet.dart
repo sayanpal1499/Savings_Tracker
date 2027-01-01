@@ -162,7 +162,7 @@ class _DayDetailSheetBodyState extends State<_DayDetailSheetBody> {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Locked (Past Day) — past records cannot be edited.',
+                      'Locked — only today\'s savings record can be edited.',
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,

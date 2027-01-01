@@ -69,7 +69,7 @@ class SavingsRepository {
     return _days[diff];
   }
 
-  /// Logs an amount saved for [dayNumber]. Past days cannot be modified.
+  /// Logs an amount saved for [dayNumber]. Only today's record can be modified.
   Future<bool> logSavings({
     required int dayNumber,
     required double amount,
@@ -81,7 +81,7 @@ class SavingsRepository {
     if (index < 0 || index >= _days.length) return false;
 
     final current = _days[index];
-    if (current.isPastDay(referenceDate ?? DateTime.now())) return false;
+    if (!current.isToday(referenceDate ?? DateTime.now())) return false;
 
     final nextAmount = accumulate ? current.savedAmount + amount : amount;
     final clampedAmount = nextAmount < 0 ? 0.0 : nextAmount;
@@ -96,13 +96,13 @@ class SavingsRepository {
   }
 
   /// Toggles a day between saved (at its target amount) and unsaved (₹0).
-  /// Past days cannot be modified.
+  /// Only today's record can be modified.
   Future<bool> toggleDay(int dayNumber, {DateTime? referenceDate}) async {
     final index = dayNumber - 1;
     if (index < 0 || index >= _days.length) return false;
 
     final current = _days[index];
-    if (current.isPastDay(referenceDate ?? DateTime.now())) return false;
+    if (!current.isToday(referenceDate ?? DateTime.now())) return false;
 
     final nextSaved = !current.isSaved;
     _days[index] = current.copyWith(
@@ -114,7 +114,7 @@ class SavingsRepository {
   }
 
   /// Updates a specific day's saved amount, completion flag, or note.
-  /// Past days cannot be modified.
+  /// Only today's record can be modified.
   Future<bool> updateDay(
     int dayNumber, {
     double? savedAmount,
@@ -126,7 +126,7 @@ class SavingsRepository {
     if (index < 0 || index >= _days.length) return false;
 
     final current = _days[index];
-    if (current.isPastDay(referenceDate ?? DateTime.now())) return false;
+    if (!current.isToday(referenceDate ?? DateTime.now())) return false;
 
     final nextAmount = savedAmount ?? current.savedAmount;
     final nextIsSaved = isSaved ?? (nextAmount > 0);

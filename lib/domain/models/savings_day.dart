@@ -19,6 +19,13 @@ class SavingsDay {
   /// Whether the user has met or exceeded the day's target.
   bool get isTargetMet => isSaved && savedAmount >= targetAmount;
 
+  /// Returns true if this record's calendar date matches [referenceDate].
+  bool isToday(DateTime referenceDate) {
+    return date.year == referenceDate.year &&
+        date.month == referenceDate.month &&
+        date.day == referenceDate.day;
+  }
+
   /// Returns true if this record's calendar date is strictly before [referenceDate].
   bool isPastDay(DateTime referenceDate) {
     final dayOnly = DateTime(date.year, date.month, date.day);
@@ -28,6 +35,17 @@ class SavingsDay {
       referenceDate.day,
     );
     return dayOnly.isBefore(refOnly);
+  }
+
+  /// Returns true if this record's calendar date is strictly after [referenceDate].
+  bool isFutureDay(DateTime referenceDate) {
+    final dayOnly = DateTime(date.year, date.month, date.day);
+    final refOnly = DateTime(
+      referenceDate.year,
+      referenceDate.month,
+      referenceDate.day,
+    );
+    return dayOnly.isAfter(refOnly);
   }
 
   SavingsDay copyWith({

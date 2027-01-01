@@ -33,8 +33,8 @@ class SavingsViewModel extends ChangeNotifier {
   DateTime get todayDate => _nowProvider() ?? DateTime.now();
   SavingsDay get todayDay => _repository.getDayForDate(todayDate);
 
-  /// Past days are locked and uneditable.
-  bool isDayLocked(SavingsDay day) => day.isPastDay(todayDate);
+  /// Only today is editable; both past and upcoming days are locked.
+  bool isDayLocked(SavingsDay day) => !day.isToday(todayDate);
 
   Future<void> initialize() async {
     _isLoading = true;
