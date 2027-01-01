@@ -1,0 +1,123 @@
+import 'package:flutter/material.dart';
+
+import '../../../../data/repositories/savings_repository.dart';
+import '../../../../domain/models/challenge_config.dart';
+import '../../../../domain/models/savings_day.dart';
+import '../../../../domain/models/savings_summary.dart';
+
+/// ViewModel managing the 365-day savings challenge state across all tabs.
+class SavingsViewModel extends ChangeNotifier {
+  SavingsViewModel({
+    required SavingsRepository repository,
+    DateTime? Function()? nowProvider,
+  }) : _repository = repository,
+       _nowProvider = nowProvider ?? DateTime.now;
+
+  final SavingsRepository _repository;
+  final DateTime? Function() _nowProvider;
+
+  bool _isLoading = true;
+  bool get isLoading => _isLoading;
+
+  String? _error;
+  String? get error => _error;
+
+  SavingsStats? _stats;
+  SavingsStats get stats => _stats!;
+
+  List<SavingsDay> get days => _repository.days;
+  ChallengeConfig get config => _repository.config;
+
+  DateTime get todayDate => _nowProvider() ?? DateTime.now();
+  SavingsDay get todayDay => _repository.getDayForDate(todayDate);
+
+  Future<void> initialize() async {
+    _isLoading = true;
+    _error = null;
+    notifyListeners();
+
+    try {
+      await _repository.load();
+      _recompute();
+    } catch (e) {
+      _error = 'Failed to load savings data: $e';
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  void _recompute() {
+    _stats = _repository.computeStats(referenceDate: todayDate);
+  }
+
+  /// Logs today's savings from the interactive panel.
+  Future<void> logTodaySavings(
+    double amount, {
+    String? note,
+    bool accumulate = false,
+  }) async {
+    final targetDay = todayDay;
+    await _repository.logSavings(
+      dayNumber: targetDay.dayNumber,
+      amount: amount,
+      note: note,
+      accumulate: accumulate,
+    );
+    _recompute();
+    notifyListeners();
+  }
+
+  /// Marks today's suggested target as saved in one tap.
+  Future<void> completeTodayTarget() async {
+    final targetDay = todayDay;
+    await _repository.logSavings(
+      dayNumber: targetDay.dayNumber,
+      amount: targetDay.targetAmount,
+      accumulate: false,
+    );
+    _recompute();
+    notifyListeners();
+  }
+
+  /// Toggles any day (1..365) between saved and unsaved.
+  Future<void> toggleDay(int dayNumber) async {
+    await _repository.toggleDay(dayNumber);
+    _recompute();
+    notifyListeners();
+  }
+
+  /// Updates any day's saved amount, saved status, and note.
+  Future<void> updateDay(
+    int dayNumber, {
+    double? savedAmount,
+    bool? isSaved,
+    String? note,
+  }) async {
+    await _repository.updateDay(
+      dayNumber,
+      savedAmount: savedAmount,
+      isSaved: isSaved,
+      note: note,
+    );
+    _recompute();
+    notifyListeners();
+  }
+
+  /// Applies a new challenge configuration from the Calculator tab.
+  Future<void> applyChallengeConfig(
+    ChallengeConfig newConfig, {
+    bool resetProgress = false,
+  }) async {
+    await _repository.applyConfig(newConfig, resetProgress: resetProgress);
+    _recompute();
+    notifyListeners();
+  }
+
+  /// Resets all 365 days back to ₹0 saved.
+  Future<void> resetAll() async {
+    await _repository.resetAll();
+    _recompute();
+    notifyListeners();
+  }
+}

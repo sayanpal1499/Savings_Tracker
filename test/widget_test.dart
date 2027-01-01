@@ -1,0 +1,93 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:savings_tracker/data/repositories/savings_repository.dart';
+import 'package:savings_tracker/data/services/local_storage_service.dart';
+import 'package:savings_tracker/domain/models/challenge_config.dart';
+import 'package:savings_tracker/domain/models/savings_day.dart';
+import 'package:savings_tracker/main.dart';
+import 'package:savings_tracker/ui/features/savings/view_models/savings_view_model.dart';
+
+class _InMemoryStorage implements SavingsStorage {
+  List<SavingsDay>? _days;
+  ChallengeConfig? _config;
+
+  @override
+  Future<ChallengeConfig?> loadConfig() async => _config;
+
+  @override
+  Future<List<SavingsDay>?> loadDays() async => _days;
+
+  @override
+  Future<void> saveConfig(ChallengeConfig config) async {
+    _config = config;
+  }
+
+  @override
+  Future<void> saveDays(List<SavingsDay> days) async {
+    _days = List.of(days);
+  }
+}
+
+void main() {
+  test('365-day default 2027 challenge matches Excel totals', () async {
+    final repo = SavingsRepository(storage: _InMemoryStorage());
+    await repo.load();
+
+    final stats = repo.computeStats(referenceDate: DateTime(2027, 1, 1));
+    expect(stats.totalDays, 365);
+    expect(stats.totalGoal, 66795);
+    expect(stats.totalSaved, 0);
+    expect(stats.monthlySummaries.length, 12);
+    expect(stats.monthlySummaries.first.targetAmount, 496); // January
+    expect(stats.monthlySummaries[1].targetAmount, 1274); // February
+    expect(stats.monthlySummaries.last.targetAmount, 10850); // December
+  });
+
+  testWidgets('Interactive Today panel logs savings and updates total', (
+    WidgetTester tester,
+  ) async {
+    final repo = SavingsRepository(storage: _InMemoryStorage());
+    final vm = SavingsViewModel(
+      repository: repo,
+      nowProvider: () => DateTime(2027, 1, 1),
+    );
+    await vm.initialize();
+
+    await tester.pumpWidget(SavingsTrackerApp(viewModel: vm));
+    await tester.pumpAndSettle();
+
+    // Initial state on Dashboard
+    expect(find.text('How much did you save today?'), findsOneWidget);
+    expect(find.byKey(const Key('hero_total_saved')), findsOneWidget);
+    expect(find.text('₹0'), findsOneWidget);
+    expect(find.text('0 / 365'), findsOneWidget);
+
+    // Log ₹150 today via the interactive panel
+    await tester.enterText(find.byKey(const Key('today_amount_field')), '150');
+    final logBtn = find.byKey(const Key('log_today_savings_btn'));
+    await tester.ensureVisible(logBtn);
+    await tester.pumpAndSettle();
+    await tester.tap(logBtn);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Saved ₹150'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView), const Offset(0, 400));
+    await tester.pumpAndSettle();
+    expect(find.text('₹150'), findsOneWidget);
+    expect(find.text('1 / 365'), findsOneWidget);
+
+    // Navigate across all bottom tabs
+    await tester.tap(find.text('1-365 Grid'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 / 365 days crossed off'), findsOneWidget);
+
+    await tester.tap(find.text('Tracker'));
+    await tester.pumpAndSettle();
+    expect(find.text('Day 1'), findsOneWidget);
+
+    await tester.tap(find.text('Calculator'));
+    await tester.pumpAndSettle();
+    expect(find.text('Goal Savings Calculator'), findsOneWidget);
+  });
+}

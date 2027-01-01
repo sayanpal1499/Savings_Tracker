@@ -1,0 +1,237 @@
+import 'package:intl/intl.dart';
+
+import '../../domain/models/challenge_config.dart';
+import '../../domain/models/savings_day.dart';
+import '../../domain/models/savings_summary.dart';
+import '../services/local_storage_service.dart';
+
+/// Single source of truth for the 365-day savings challenge state.
+class SavingsRepository {
+  SavingsRepository({SavingsStorage? storage})
+    : _storage = storage ?? LocalStorageService();
+
+  final SavingsStorage _storage;
+
+  ChallengeConfig _config = ChallengeConfig.default2027();
+  List<SavingsDay> _days = [];
+
+  ChallengeConfig get config => _config;
+  List<SavingsDay> get days => List.unmodifiable(_days);
+
+  /// Loads persisted days & config, or initializes a fresh 365-day schedule.
+  Future<void> load() async {
+    final savedConfig = await _storage.loadConfig();
+    if (savedConfig != null) {
+      _config = savedConfig;
+    }
+
+    final savedDays = await _storage.loadDays();
+    if (savedDays != null && savedDays.length == 365) {
+      _days = savedDays;
+    } else {
+      _days = _generateDays(_config);
+      await _storage.saveDays(_days);
+    }
+  }
+
+  List<SavingsDay> _generateDays(ChallengeConfig config) {
+    return List<SavingsDay>.generate(365, (index) {
+      final dayNumber = index + 1;
+      final date = config.startDate.add(Duration(days: index));
+      return SavingsDay(
+        dayNumber: dayNumber,
+        date: date,
+        targetAmount: config.targetForDay(dayNumber),
+      );
+    });
+  }
+
+  /// Returns the day matching [referenceDate], or Day 1 / Day 365 if outside range.
+  SavingsDay getDayForDate(DateTime referenceDate) {
+    final normalizedRef = DateTime(
+      referenceDate.year,
+      referenceDate.month,
+      referenceDate.day,
+    );
+    final normalizedStart = DateTime(
+      _config.startDate.year,
+      _config.startDate.month,
+      _config.startDate.day,
+    );
+    final diff = normalizedRef.difference(normalizedStart).inDays;
+    if (diff < 0) return _days.first;
+    if (diff >= _days.length) return _days.last;
+    return _days[diff];
+  }
+
+  /// Logs an amount saved for [dayNumber]. If [accumulate] is true, adds to existing.
+  Future<void> logSavings({
+    required int dayNumber,
+    required double amount,
+    String? note,
+    bool accumulate = false,
+  }) async {
+    final index = dayNumber - 1;
+    if (index < 0 || index >= _days.length) return;
+
+    final current = _days[index];
+    final nextAmount = accumulate ? current.savedAmount + amount : amount;
+    final clampedAmount = nextAmount < 0 ? 0.0 : nextAmount;
+
+    _days[index] = current.copyWith(
+      savedAmount: clampedAmount,
+      isSaved: clampedAmount > 0,
+      note: note ?? current.note,
+    );
+    await _storage.saveDays(_days);
+  }
+
+  /// Toggles a day between saved (at its target amount) and unsaved (₹0).
+  Future<void> toggleDay(int dayNumber) async {
+    final index = dayNumber - 1;
+    if (index < 0 || index >= _days.length) return;
+
+    final current = _days[index];
+    final nextSaved = !current.isSaved;
+    _days[index] = current.copyWith(
+      isSaved: nextSaved,
+      savedAmount: nextSaved ? current.targetAmount : 0,
+    );
+    await _storage.saveDays(_days);
+  }
+
+  /// Updates a specific day's saved amount, completion flag, or note.
+  Future<void> updateDay(
+    int dayNumber, {
+    double? savedAmount,
+    bool? isSaved,
+    String? note,
+  }) async {
+    final index = dayNumber - 1;
+    if (index < 0 || index >= _days.length) return;
+
+    final current = _days[index];
+    final nextAmount = savedAmount ?? current.savedAmount;
+    final nextIsSaved = isSaved ?? (nextAmount > 0);
+    _days[index] = current.copyWith(
+      savedAmount: nextIsSaved ? nextAmount : 0,
+      isSaved: nextIsSaved,
+      note: note ?? current.note,
+    );
+    await _storage.saveDays(_days);
+  }
+
+  /// Applies a new challenge configuration, optionally preserving existing saved days.
+  Future<void> applyConfig(
+    ChallengeConfig newConfig, {
+    bool resetProgress = false,
+  }) async {
+    _config = newConfig;
+    await _storage.saveConfig(_config);
+
+    if (resetProgress) {
+      _days = _generateDays(_config);
+    } else {
+      _days = List<SavingsDay>.generate(365, (index) {
+        final dayNumber = index + 1;
+        final existing = index < _days.length ? _days[index] : null;
+        return SavingsDay(
+          dayNumber: dayNumber,
+          date: _config.startDate.add(Duration(days: index)),
+          targetAmount: _config.targetForDay(dayNumber),
+          savedAmount: existing?.savedAmount ?? 0,
+          isSaved: existing?.isSaved ?? false,
+          note: existing?.note ?? '',
+        );
+      });
+    }
+    await _storage.saveDays(_days);
+  }
+
+  /// Resets all 365 days back to unsaved (₹0).
+  Future<void> resetAll() async {
+    _days = _generateDays(_config);
+    await _storage.saveDays(_days);
+  }
+
+  /// Computes dashboard totals, streaks, cumulative series, and monthly summaries.
+  SavingsStats computeStats({DateTime? referenceDate}) {
+    var totalGoal = 0.0;
+    var totalSaved = 0.0;
+    var daysCompleted = 0;
+    var runningCumulative = 0.0;
+    final cumulativeByDay = <int, double>{};
+
+    // Group by (year, month) in chronological order.
+    final monthBuckets = <String, List<SavingsDay>>{};
+    final monthFormat = DateFormat('MMMM');
+
+    var longestStreak = 0;
+    var activeRun = 0;
+
+    for (final day in _days) {
+      totalGoal += day.targetAmount;
+      final effectiveSaved = day.isSaved ? day.savedAmount : 0.0;
+      totalSaved += effectiveSaved;
+      if (day.isSaved) {
+        daysCompleted++;
+        activeRun++;
+        if (activeRun > longestStreak) longestStreak = activeRun;
+      } else {
+        activeRun = 0;
+      }
+      runningCumulative += effectiveSaved;
+      cumulativeByDay[day.dayNumber] = runningCumulative;
+
+      final key =
+          '${day.date.year}-${day.date.month.toString().padLeft(2, '0')}';
+      monthBuckets.putIfAbsent(key, () => []).add(day);
+    }
+
+    // Current streak: count backwards from today (or latest saved day if today isn't saved yet).
+    final todayDay = getDayForDate(referenceDate ?? DateTime.now());
+    var currentStreak = 0;
+    var cursor = todayDay.dayNumber - 1;
+    if (cursor >= 0 && cursor < _days.length && !_days[cursor].isSaved) {
+      cursor--;
+    }
+    while (cursor >= 0 && _days[cursor].isSaved) {
+      currentStreak++;
+      cursor--;
+    }
+
+    final monthlySummaries = monthBuckets.values.map((bucket) {
+      final first = bucket.first.date;
+      var target = 0.0;
+      var saved = 0.0;
+      var completed = 0;
+      for (final d in bucket) {
+        target += d.targetAmount;
+        if (d.isSaved) {
+          saved += d.savedAmount;
+          completed++;
+        }
+      }
+      return MonthlySummary(
+        year: first.year,
+        month: first.month,
+        monthName: monthFormat.format(first),
+        targetAmount: target,
+        savedAmount: saved,
+        daysCompleted: completed,
+        totalDays: bucket.length,
+      );
+    }).toList();
+
+    return SavingsStats(
+      totalGoal: totalGoal,
+      totalSaved: totalSaved,
+      daysCompleted: daysCompleted,
+      totalDays: _days.length,
+      currentStreak: currentStreak,
+      longestStreak: longestStreak,
+      monthlySummaries: monthlySummaries,
+      cumulativeByDay: cumulativeByDay,
+    );
+  }
+}
